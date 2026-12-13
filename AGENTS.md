@@ -1,13 +1,14 @@
-# AGENTS.md (DRAFT, S0)
+# AGENTS.md (DRAFT, S1)
 
 ## Work in this repository
 
-Only the sample domain in `domain/` runs at S0. The examples test the
+Only the sample domain in `domain/` runs at S1. The examples test the
 TinyCC host kit. They send no prompts. Keep the request in
 `design/DESIGN.md` byte for byte. Use plain hyphens in other files.
-See `docs/PLAN.md` for the proposed language and the open S1 decisions.
+See `docs/PLAN.md` for the S1 rulings and `SPEC.md` for the open items.
+The S1 live allowance is closed. Keep the gate offline.
 
-## Commands at S0
+## Commands at S1
 
 Run these from the repository root. Use the local `build/langc` so that
 the examples run with this kit. See `PIN` for the tool versions.
@@ -18,22 +19,24 @@ the examples run with this kit. See `PIN` for the tool versions.
 | `build/langc check examples/entries.lang` | The sample checks and prints `ok`. |
 | `build/langc eval examples/entries.lang addPrice 19 23` | The evaluator prints `42`. |
 | `build/langc build examples/entries.lang -o build/entries.wasm` | The compiler writes a sample Wasm module. |
-| `make check` | The full kit gate must exit 0. Run it before handing off a change. |
+| `make probes` | Verify JSPI on Node and Deno and SQLite with a disposable database. |
+| `make probe-hash` | Optional local timing comparison. See `probe/CAPABILITY.md`. |
+| `make check` | The offline probes and kit gate must exit 0. Run before handoff. |
 
 ## Planned commands
 
 Use the [README table](README.md#when-to-use-parley-lang-draft) to choose
 between a prompt workflow, an errand-lang script and a single prompt.
-The commands below describe future work from `docs/PLAN.md` sections 4 to 9.
+The commands below describe future work from `docs/PLAN.md` sections 2 to 9.
 
 | Slice | Plan |
 |---|---|
-| S2 | Extend `langc check` to reject programs that can trap. |
-| S3 | Use `langc add FILE` to store checked definitions in one transaction. Query with `langc callers`, `langc type`, `langc deps` and `langc find`. Use `langc rename` to change a name. |
+| S2 | Extend `langc check` to reject programs that can trap, and harden the kit Wasm writer for E-2 (fixed memory and module scan). |
+| S3 | Use `langc add FILE` to store checked definitions in one transaction. Query with `langc callers`, `langc type`, `langc dependents`, `langc find` and `langc why CODE`. Use `langc rename` to change a name. |
 | S4, S5 | Check and evaluate the base types, then evaluate tasks with mock replies. |
-| S6, S7 | Extend `langc build` to emit a Wasm workflow and a JSPI launcher. S6 uses a mock adapter. S7 adds the real SDKs. |
+| S6, S7 | Extend `langc build` to emit one `NAME.mjs` with embedded Wasm and a JSPI launcher for Node and Deno. Use mocks in S6. Add the SDKs in S7. |
 | S8 | Use `langc mcp` for the MCP server. |
-| S9 | Run `langc fmt` and `langc check --json` for canonical text, fix hints and counts. |
+| S9 | Run `langc fmt` and `langc check --json` for canonical text, fix hints, counts and static prompt and wall-time bounds. |
 | S11 | Use `langc serve` for the x402 endpoints. |
 
 Support [MavenRain on GitHub Sponsors](https://github.com/sponsors/MavenRain).

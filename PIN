@@ -4,4 +4,20 @@ node --version: v23.10.0
 wasm-validate --version: 1.0.39
 wasm-objdump --version: 1.0.39
 The gate uses node, wasm-validate and wasm-objdump from /opt/homebrew/bin.
-Validation: make -C hosts/tcc-wasm check GREEN on 2026-10-08.
+cc --version: Apple clang version 21.0.0 (clang-2100.0.123.102)
+rg --version: ripgrep 15.1.0 (/Users/oobi/.cargo/bin/rg, used by test/gate.sh)
+Upstream lang-template kit validation: make -C hosts/tcc-wasm check GREEN on 2026-10-08.
+
+S1 offline probes (2026-12-13)
+Node v23.10.0 needs --experimental-wasm-jspi to resume.
+Deno 2.9.8, V8 15.0.245.2-rusty, /opt/homebrew/bin/deno, no JSPI flag
+wat2wasm 1.0.39, /opt/homebrew/bin/wat2wasm
+SQLite 3.54.1, https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+Source archive in vendor, 2990966 bytes. SHA-256 in vendor/SHA256SUMS.
+SHA3-256 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
+SQLite flags in Makefile (SQLITE_FLAGS), from errand-lang
+8de8edd5ee4ea5e2f581be0a189ab23283ce5e56.
+Optional hash timing, OpenSSL 4.1.0 via /opt/homebrew/opt/openssl.
+Port source for S2 and later, errand-lang 6e2f63ef95ab55cdcb1518089db327af6e8160a0.
+Definition keys use SHA-384. See probe/CAPABILITY.md for the comparison.
+Validation: make check GREEN on 2026-12-13 (repository root).

@@ -9,7 +9,18 @@ SRC = src/main.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 HEADERS = $(wildcard src/*.h src/front/*.h)
 
-.PHONY: build check check-clang clean
+NODE = /opt/homebrew/bin/node
+DENO = /opt/homebrew/bin/deno
+WAT2WASM = /opt/homebrew/bin/wat2wasm
+SQLITE = sqlite-amalgamation-3540100
+SQLITE_DIR = build/probe/$(SQLITE)
+SQLITE_C = $(SQLITE_DIR)/sqlite3.c
+SQLITE_H = $(SQLITE_DIR)/sqlite3.h
+SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
+OPENSSL ?= /opt/homebrew/opt/openssl
+
+.PHONY: build check check-clang check-clang-sqlite clean probes probe-jspi probe-sqlite verify-sqlite probe-hash
+.DELETE_ON_ERROR:
 
 build: build/langc build/fronttool
 
@@ -24,11 +35,50 @@ build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/fronttool $(FRONT_TOOL)
 
-check-clang: build/domain.c
+check-clang: build/domain.c check-clang-sqlite
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 
-check: build/langc build/fronttool check-clang
+build/probe/jspi.wasm: probe/jspi.wat
+	mkdir -p build/probe
+	$(WAT2WASM) $< -o $@
+
+probe-jspi: build/probe/jspi.wasm
+	$(NODE) probe/jspi.mjs $< NoJspi
+	$(NODE) --experimental-wasm-jspi probe/jspi.mjs $< Resumed
+	env DENO_NO_UPDATE_CHECK=1 $(DENO) run --no-config --no-lock --no-remote --cached-only --no-prompt --allow-read=$< probe/jspi.mjs $< Resumed
+
+verify-sqlite: vendor/$(SQLITE).zip vendor/SHA256SUMS
+	@found=0; while read -r sum file || [ -n "$$sum" ]; do case "$$sum" in ''|'#'*|*[!0-9a-fA-F]*) continue ;; esac; [ "$${#sum}" -eq 64 ] || continue; case "$$file" in "$<"|"*$<") found=1 ;; esac; done < vendor/SHA256SUMS; [ "$$found" -eq 1 ] || { echo "verify-sqlite: $< not in vendor/SHA256SUMS" >&2; exit 1; }
+	shasum -a 256 --strict -c vendor/SHA256SUMS
+
+# Extract source under build only after checking the offline archive.
+$(SQLITE_C) $(SQLITE_H): vendor/$(SQLITE).zip vendor/SHA256SUMS Makefile | verify-sqlite
+	mkdir -p $(SQLITE_DIR)
+	unzip -p $< $(SQLITE)/$(notdir $@) > $@.tmp && mv $@.tmp $@ || { rm -f $@.tmp; exit 1; }
+
+build/probe/sqlite3.o: $(SQLITE_C) $(SQLITE_H) Makefile
+	$(TCC) $(SQLITE_FLAGS) -c -o $@ $<
+
+check-clang-sqlite: probe/sqlite-probe.c $(SQLITE_H)
+	$(CC) $(CLANG_FLAGS) -I$(SQLITE_DIR) $<
+
+build/probe/sqlite-probe: probe/sqlite-probe.c build/probe/sqlite3.o $(SQLITE_H)
+	$(TCC) $(CFLAGS) -I$(SQLITE_DIR) -o $@ probe/sqlite-probe.c build/probe/sqlite3.o
+
+probe-sqlite: verify-sqlite check-clang-sqlite build/probe/sqlite-probe
+	build/probe/sqlite-probe
+
+# Only an experiment. Timings vary with the machine and load.
+probe-hash: probe/hash-speed.c
+	mkdir -p build/probe
+	$(CC) $(CLANG_FLAGS) -I$(OPENSSL)/include $<
+	$(TCC) $(CFLAGS) -I$(OPENSSL)/include -L$(OPENSSL)/lib -o build/probe/hash-speed $< -lcrypto
+	build/probe/hash-speed
+
+probes: probe-jspi probe-sqlite
+
+check: build/langc build/fronttool check-clang probes
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

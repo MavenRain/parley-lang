@@ -5,16 +5,18 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**Status: S0 seed.** Only the sample domain from the `tcc-wasm` kit in
-`lang-template` runs today. Run `make check` from the repository root to
-build the kit with TinyCC and compare the evaluator with WebAssembly.
+**S1 covers the specification and probes.** Only the sample domain from
+the `tcc-wasm` kit in `lang-template` runs today. Use `make check` from
+the repository root to build the kit with TinyCC, compare the evaluator
+with WebAssembly and run the offline JSPI and SQLite probes.
 The sample cannot send prompts. It can still trap on arithmetic overflow.
 
 The goal is to reject any program that can cause a runtime error. The plan
 calls for a single file of checked definitions keyed by hash and a
 WebAssembly executable that uses JavaScript Promise Integration (JSPI).
-The proposed providers are Antigravity ACP, Codex and Pi Agent. S1 will
-check the SDKs and settle the open questions in [the plan](docs/PLAN.md).
+The target is one JavaScript module with embedded Wasm for Node and Deno.
+The planned providers are Antigravity ACP, Codex and Pi. The S1 probes
+do not install the adapters. See [PIN](PIN) for the required tools.
 
 ## When to use parley-lang (DRAFT)
 
@@ -26,17 +28,21 @@ check the SDKs and settle the open questions in [the plan](docs/PLAN.md).
 
 ## Files
 
-- `docs/PLAN.md` records the requirements, proposals, slices and S1 questions.
+- [PLAN](docs/PLAN.md) records the requirements, S1 rulings and slices.
+- [CORPUS](docs/CORPUS.md) ranks ports and gives mock schedules.
 - `AGENTS.md` gives the current commands and the planned workflow (draft).
-- `SPEC.md` is the specification template for S1.
+- [SPEC](SPEC.md) gives the contract and its remaining open items.
 - `design/DESIGN.md` holds the original request. It is the only source of
   the core types and operations.
 - `formers/FORMERS.md` lists the type formers. `formers/tcc-wasm.md` gives
   their status on the host.
-- `probe/CAPABILITY.md` is the host probe template for S1.
+- [CAPABILITY](probe/CAPABILITY.md) reports the host and SDK checks.
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
-- `docs/host/README.md` explains how to build and test the kit and how to
-  replace the sample domain in `domain/`. See `PIN` for tool versions.
+- `docs/host/README.md` is the upstream `tcc-wasm` kit reference
+  (language, CLI, IR and Wasm layout; use the root `Makefile` commands in
+  `AGENTS.md` instead of its `hosts/tcc-wasm` template paths). See
+  `domain/README.md` for replacing the sample domain in `domain/` and
+  `PIN` for tool versions.
 
 ## License
 
