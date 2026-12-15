@@ -1,0 +1,5 @@
+def firstChoice : Nat -> Nat -> Nat := fun (x y : Nat) => x
+def secondChoice : Nat -> Nat -> Nat := fun (x y : Nat) => y
+def fromFirst : Nat := firstChoice 9 4
+def fromSecond : Nat := secondChoice 9 4
+def choices : Path (Prod Nat Nat) (pair fromFirst fromSecond) (pair 9 4) := refl

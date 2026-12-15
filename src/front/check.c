@@ -59,6 +59,10 @@ typedef struct {
   const FieldInfo *ctor_fields; /* earlier checked fields of the current constructor */
   int field_fun;                /* the current field uses an earlier function field */
   int allow_cocell_self;        /* allows pushing D : Type n -> Type n during cocell_shape */
+  const Core *refl_result;
+  const Term *outer_body;
+  const Term *outer_refl;
+  const Core *outer_path;
 } Checker;
 
 typedef enum {
@@ -212,6 +216,7 @@ typedef struct {
 typedef struct {
   Checker *c;
   const Builtin *b;
+  const Term *whole;
   const Term *const *args;
   uint32_t argc;      /* the arguments in the spine */
   const Value *hint;  /* the expected type of the result, or NULL */
@@ -477,8 +482,19 @@ static int value_has_type_ctor(Checker *c, const Value *t, uint32_t level, unsig
     return 0;
   case VAL_OP:
   case VAL_STUCK:
-    if (t->op == OP_SYSTEM)
+    if (t->op == OP_SYSTEM) {
+      for (i = 0; i + 1u < t->argc; i += 2u) {
+        const Value *key = face_norm(c->m, t->args[i]);
+        if (key == NULL)
+          return 0;
+        for (uint32_t k = 0; k < key->conj_count; k++) {
+          const Value *br = val_face(c->m, t->args[i + 1u], &key->conj[k]);
+          if (value_has_type_ctor(c, br, level, depth + 1u))
+            return 1;
+        }
+      }
       return 0;
+    }
     for (i = 0; i < t->argc; i++)
       if (value_has_type_ctor(c, t->args[i], level, depth + 1u))
         return 1;
@@ -905,19 +921,28 @@ static const Core *rule_pack(Call *k) {
 }
 
 /* refl against PathP L a b is fun _ => a. The line must be constant. */
-static const Core *rule_refl(Call *k) {
-  Checker *c = k->c;
-  const Value *e = k->hint;
+static const Core *refl_witness(Checker *c, const Value *e) {
   const Value *e0;
-  if (e == NULL || e->kind != VAL_PATHP)
-    return need_type(k, "PathP L a b");
   if (!conv_values(c->m, c->level + 1u, closure_apply(c->m, e, val_ivar(c->m, c->level)), closure_apply(c->m, e, val_iend(c->m, 0))))
     return nul(FAIL(c, "TYPE_MISMATCH", "refl needs a path type with a constant line, found %s", show(c, e)));
   e0 = pathp_end(c->m, e, 0);
   if (!path_ends(c, e, e0, e0))
     return NULL;
-  k->type = e;
   return core_bind(c, CORE_PLAM, "_", NULL, quote_value(c->m, c->level + 1u, e0));
+}
+
+static const Core *rule_refl(Call *k) {
+  Checker *c = k->c;
+  if (k->hint == NULL || k->hint->kind != VAL_PATHP)
+    return need_type(k, "PathP L a b");
+  k->type = k->hint;
+  int is_outer = c->outer_refl != NULL && k->whole == c->outer_refl;
+  unsigned char mode = c->m->reading;
+  if (is_outer) c->m->reading = USE_ENDPOINT;
+  const Core *res = refl_witness(c, k->hint);
+  c->m->reading = mode;
+  if (is_outer) c->refl_result = res;
+  return res;
 }
 
 static int is_builtin_var(const Checker *c, const Term *t, const char *name) {
@@ -1810,6 +1835,7 @@ static const Core *fold_family(Call *k, const Core *s, const Value *st) {
     return NULL;
   k->used = f->ctor_count + 1u;
   k->type = res;
+  machine_read_family(m, st->inst);
   return core_op(c, OP_FOLD_FAMILY, st->inst, 0, cores, f->ctor_count + 2u);
 }
 
@@ -1889,6 +1915,7 @@ static const Core *elim_on_family(Call *k, const Core *motive, const Value *pt, 
   for (j = p; pv && j < xt->argc; j++) pv = apply_value(m, pv, xt->args[j]);
   k->type = apply_term_lazy(m, pv, c->env, s);
   k->used = want + 2u;
+  machine_read_family(m, st->inst);
   return k->type == NULL ? NULL : core_op(c, OP_ELIM, want, st->inst + 1u, cores, want + 2u);
 }
 
@@ -1962,6 +1989,7 @@ static const Core *fold_block(Call *k, const Core *s, const Value *st) {
   cores[total + n + 1u] = s;
   k->used = n + total + 1u;
   k->type = targets[st->inst - first];
+  machine_read_family(m, st->inst);
   return core_op(c, OP_FOLD_FAMILY, st->inst, 0, cores, total + n + 2u);
 }
 
@@ -2737,7 +2765,10 @@ static const Core *rule_nat_fits(Call *k) {
   Checker *c = k->c;
   const Core *a = check(c, k->args[0], nat_type(c));
   const Core *b = a == NULL ? NULL : check(c, k->args[1], nat_type(c));
+  unsigned char mode = c->m->reading;
+  if (is_builtin_var(c, k->args[2], "fits")) c->m->reading = USE_ARITHMETIC;
   const Value *t = fits_type(k, a, b);
+  c->m->reading = mode;
   const Core *w = t == NULL ? NULL : check(c, k->args[2], t);
   k->type = nat_type(c);
   return op3(c, k->b->op, 0, 3, a, b, w);
@@ -2938,6 +2969,7 @@ static const Core *family_app(Call *k, uint32_t fam) {
   if (!check_params(c, f, n, k->args, cores, vals))
     return NULL;
   k->type = val_univ(c->m, f->universe);
+  machine_read_family(c->m, fam);
   return core_op(c, OP_FAMILY, fam, 0, cores, n);
 }
 
@@ -2979,6 +3011,7 @@ static const Core *ctor_app(Call *k, uint32_t ctor) {
       return NULL;
   }
   k->type = val_op(c->m, VAL_OP, OP_FAMILY, ci->family, 0, vals, ci->result == NULL ? p : p + f->index_count);
+  machine_read_family(c->m, ci->family);
   return core_op(c, OP_CTOR, ctor, 0, cores, n);
 }
 
@@ -3004,6 +3037,7 @@ static const Core *proj_app(Call *k, uint32_t ctor, uint32_t field) {
       return NULL;
   }
   k->type = eval_core(c->m, env, ci->fields[field].type);
+  machine_read_family(c->m, ci->family);
   return core_op(c, OP_PROJ, ctor, field, &x, 1);
 }
 
@@ -3173,6 +3207,7 @@ static const Core *var_core(Checker *c, const char *name, const Value **type) {
     return core_index(c, CORE_VAR, c->level - 1u - s->level);
   }
   if (d != NO_DEF) {
+    machine_read_def(c->m, d, USE_REFERENCE);
     *type = c->m->defs[d].type;
     return core_index(c, CORE_GLOBAL, d);
   }
@@ -3230,6 +3265,7 @@ static const Core *apply_known(Checker *c, const Term *whole, const Head *h, con
   memset(&k, 0, sizeof k);
   k.c = c;
   k.b = h->builtin;
+  k.whole = whole;
   k.args = args;
   k.argc = argc;
   k.hint = argc == arity ? hint : NULL;
@@ -3277,16 +3313,28 @@ static const Core *checked_annotation(Checker *c, const Term *ann, const Value *
    variable, then the ends at i0 and i1. */
 static const Core *check_plam(Checker *c, const Term *t, const Value *hint, const Value **type) {
   const Core *body;
+  int outer = c->outer_body == t;
   if (t->left != NULL && !is_interval(c, t->left))
     return nul(FAIL(c, "TYPE_MISMATCH", "a term of type %s is a path; its binder must be an interval variable fun (%s : I) => ...", show(c, hint), t->name));
   if (!push_interval(c, t->name))
     return NULL;
+  /* A nested path has its own assumptions. Its conversions keep
+     ordinary guards, including a nested use of refl. */
+  const Term *saved_refl = c->outer_refl;
+  c->outer_refl = NULL;
   body = check(c, t->right, closure_apply(c->m, hint, c->env->value));
+  c->outer_refl = saved_refl;
   pop(c);
-  if (body == NULL || !path_ends(c, hint, at(c, body, val_iend(c->m, 0)), at(c, body, val_iend(c->m, 1))))
-    return NULL;
+  if (body == NULL) return NULL;
+  unsigned char mode = c->m->reading;
+  if (outer) c->m->reading = USE_ENDPOINT;
+  int ok = path_ends(c, hint, at(c, body, val_iend(c->m, 0)), at(c, body, val_iend(c->m, 1)));
+  c->m->reading = mode;
+  if (!ok) return NULL;
   *type = hint;
-  return core_bind(c, CORE_PLAM, t->name, NULL, body);
+  const Core *path = core_bind(c, CORE_PLAM, t->name, NULL, body);
+  if (outer) c->outer_path = path;
+  return path;
 }
 
 /* fun (i : I) => t with no expected type: PathP (fun i => T) t[i0] t[i1]. */
@@ -3440,23 +3488,72 @@ static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const
   const Core *body;
   const Core *ann = NULL;
   Diag clean;
+  uint64_t cases;
+  unsigned char *saved_reads = NULL;
+  unsigned char *saved_freads = NULL;
+  uint32_t saved_read_count = 0;
+  uint32_t saved_fread_count = 0;
   if (hint->kind == VAL_PATHP)
     return check_plam(c, t, hint, type);
   if (hint->kind != VAL_PI)
     return nul(FAIL(c, "TYPE_MISMATCH", "a function is not a term of type %s", show(c, hint)));
-  if (t->left != NULL && (ann = checked_annotation(c, t->left, hint->dom)) == NULL)
-    return NULL;
+  if (t->left != NULL) {
+    const Term *saved_body = c->outer_body;
+    const Term *saved_refl = c->outer_refl;
+    c->outer_body = NULL;
+    c->outer_refl = NULL;
+    ann = checked_annotation(c, t->left, hint->dom);
+    c->outer_body = saved_body;
+    c->outer_refl = saved_refl;
+    if (ann == NULL)
+      return NULL;
+  }
   clean = *c->m->diag;
+  cases = fin_cases(hint->dom);
+  if (cases > 0u && c->m->reads != NULL) {
+    saved_read_count = c->m->read_count;
+    if (c->m->def_count > 0u) {
+      saved_reads = arena_alloc(c->m->arena, c->m->def_count);
+      if (saved_reads == NULL)
+        return nul(FAIL(c, "OOM", "out of memory"));
+      memcpy(saved_reads, c->m->reads, c->m->def_count);
+    }
+  }
+  if (cases > 0u && c->m->family_reads != NULL) {
+    saved_fread_count = c->m->family_read_count;
+    if (c->m->family_count > 0u) {
+      saved_freads = arena_alloc(c->m->arena, c->m->family_count);
+      if (saved_freads == NULL)
+        return nul(FAIL(c, "OOM", "out of memory"));
+      memcpy(saved_freads, c->m->family_reads, c->m->family_count);
+    }
+  }
   if (!push(c, t->name, hint->dom))
     return NULL;
+  if (c->outer_body == t) c->outer_body = t->right;
+  int spec = cases > 0u && (c->m->reads != NULL || c->m->family_reads != NULL);
+  if (spec) c->m->speculative++;
   body = check(c, t->right, closure_apply(c->m, hint, c->env->value));
+  if (spec) c->m->speculative--;
   pop(c);
   /* finAll: the ordinary check failed on a Fin n domain (literal n), so
      check each case. The ordinary core stays when the ordinary check passes. */
-  if (body == NULL && fin_cases(hint->dom) > 0 &&
+  if (body == NULL && cases > 0u &&
       !kept_failure(c->m->diag->code != NULL ? c->m->diag->code : "-")) {
     *c->m->diag = clean;
-    body = check_fin_all(c, t, hint, fin_cases(hint->dom));
+    if (c->m->reads != NULL) {
+      if (saved_reads != NULL)
+        memcpy(c->m->reads, saved_reads, c->m->def_count);
+      c->m->read_count = saved_read_count;
+    }
+    if (c->m->family_reads != NULL) {
+      if (saved_freads != NULL)
+        memcpy(c->m->family_reads, saved_freads, c->m->family_count);
+      c->m->family_read_count = saved_fread_count;
+    }
+    c->outer_refl = NULL;
+    c->outer_body = NULL;
+    body = check_fin_all(c, t, hint, cases);
   }
   *type = hint;
   return core_bind(c, CORE_LAM, t->name, ann, body);
@@ -4350,13 +4447,13 @@ static int check_family(Checker *c, const Decl *d) {
 static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body) {
   Machine *m = c->m;
   DefInfo *info;
-  (void)syntax_type;
   if (body == NULL || tv == NULL || m->diag->set) return 0;
   if (m->def_count >= m->def_cap) return FAIL(c, "CHECK_LIMIT", "definition capacity exceeded");
   info = &m->defs[m->def_count];
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;
+  info->annotation = syntax_type;
   info->type = tv;
   info->value = NULL;
   m->def_count++;
@@ -4391,11 +4488,52 @@ static int constructor_alias(Checker *c, const Value *tv, const Core *body) {
   return FAIL(c, "REFUSE_CELL", "an alias of a type constructor must preserve a checked signature");
 }
 
+static int core_has_high_univ(const Core *t) {
+  uint32_t i;
+  if (t == NULL)
+    return 0;
+  if (t->kind == CORE_UNIV && t->nat >= UNIVERSE_MAX)
+    return 1;
+  if (core_has_high_univ(t->a) || core_has_high_univ(t->b))
+    return 1;
+  for (i = 0; i < t->argc; i++)
+    if (core_has_high_univ(t->args[i]))
+      return 1;
+  return 0;
+}
+
+/* A plain refl below zero or more function binders has a replayable
+   endpoint obligation. Other proof terms retain full conversion guards. */
+static const Term *plain_refl(const Term *body) {
+  while (body && body->kind == TERM_LAM) body = body->right;
+  return body && body->kind == TERM_VAR && !strcmp(body->name, "refl") ? body : NULL;
+}
+
 static int check_def(Checker *c, const Decl *d) {
   uint64_t level = 0;
-  const Core *t = check_type(c, d->type, &level);
-  const Value *tv = here(c, t);
-  const Core *body = check(c, d->body, tv);
+  const Core *t = NULL;
+  const Value *tv = NULL;
+  const Core *body;
+  if (d->type) {
+    t = check_type(c, d->type, &level);
+    c->m->reading = USE_ANNOTATION;
+    tv = here(c, t);
+    c->m->reading = USE_CONVERSION;
+    c->outer_refl = c->m->reads ? plain_refl(d->body) : NULL;
+    c->outer_body = c->m->reads ? d->body : NULL;
+    body = check(c, d->body, tv);
+  } else {
+    body = infer(c, d->body, &tv);
+    if (!body || !tv || !reject_interval(c, tv)) return 0;
+    t = quote_value(c->m, 0u, tv);
+    if (!t || c->m->diag->set) return 0;
+    if (core_has_high_univ(t))
+      return FAIL(c, "TYPE_UNIVERSE", "the inferred type is outside the source universes");
+  }
+  const Core *tail = body;
+  while (tail && tail->kind == CORE_LAM) tail = tail->b;
+  int reflexivity = c->outer_refl != NULL && tail && tail == c->refl_result;
+  if (reflexivity || (tail && tail == c->outer_path)) c->m->reading = USE_ENDPOINT;
   if (d->origin == ORIGIN_PROGRAM && tv && body) {
     uint32_t arity = constructor_arity(c, tv);
     if (c->m->diag->set) return 0;
@@ -4406,7 +4544,24 @@ static int check_def(Checker *c, const Decl *d) {
     }
     if (c->m->diag->set) return 0;
   }
-  return check_def_body(c, d, tv, t, body);
+  c->m->reading = USE_CONVERSION;
+  /* Re-materialize stored DefInfo.type from its annotation under in_def so
+     in-memory types match decode_node and cannot leak reads into later defs. */
+  if (c->m->reads != NULL && t != NULL && tv != NULL && body != NULL && !c->m->diag->set) {
+    unsigned char *outer = c->m->reads;
+    uint64_t saved_fuel = c->m->fuel;
+    c->m->reads = NULL;
+    c->m->fuel = EVAL_FUEL_STEPS;
+    c->m->in_def++;
+    tv = eval_core(c->m, NULL, t);
+    c->m->in_def--;
+    c->m->fuel = saved_fuel;
+    c->m->reads = outer;
+    if (tv == NULL || c->m->diag->set) return 0;
+  }
+  if (!check_def_body(c, d, tv, t, body)) return 0;
+  c->m->defs[c->m->def_count - 1].reflexivity = reflexivity;
+  return 1;
 }
 
 /* The fields of a cocell signature: the one observation `A`,
@@ -4715,6 +4870,10 @@ static void checker_reset(Checker *c, size_t index, const char *name) {
   c->fold_targets = NULL;
   c->elim_motive = NULL;
   c->allow_cocell_self = 0;
+  c->refl_result = NULL;
+  c->outer_body = NULL;
+  c->outer_refl = NULL;
+  c->outer_path = NULL;
   c->m->def = name;
 }
 
@@ -4745,7 +4904,7 @@ static int check_label(Checker *c, const Decl *d, const Field *field, uint64_t k
   e->name = name;
   e->block_count = 1u;
   checker_reset(c, c->decl_index, name);
-  return name_free(c, name) && check_def_body(c, e, val_univ(c->m, k), NULL, body);
+  return name_free(c, name) && check_def_body(c, e, val_univ(c->m, k), core_leaf(c, CORE_UNIV, k), body);
 }
 
 /* A cofamily: the shape check, then the label types, then
@@ -4784,8 +4943,10 @@ static int check_cofamily(Checker *c, const Decl *d) {
   for (i = 0; i < list.count; i++) {
     if (!check_generated(c, &list.items[i]))
       return 0;
-    if (list.items[i].kind == DECL_FAMILY)
+    if (list.items[i].kind == DECL_FAMILY) {
       m->families[m->family_count - 1u].is_cocell_pos = 1;
+      m->families[m->family_count - 1u].cocell_name = d->name;
+    }
   }
   return 1;
 }
@@ -4811,9 +4972,9 @@ static int check_decl(Checker *c, const Decl *d) {
   return check_def(c, d);
 }
 
-int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag) {
-  Checker c;
-  size_t ctors = 0;
+int check_start(Arena *arena, const DeclList *decls, Machine *m, Diag *diag,
+                uint32_t saved_defs, uint32_t saved_families, uint32_t saved_ctors) {
+  size_t ctors = saved_ctors;
   size_t extra = 0;
   size_t i;
   memset(m, 0, sizeof *m);
@@ -4828,24 +4989,93 @@ int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag) {
     ctors += decls->items[i].ctor_count + (cofamily ? fields + 1u : 0u);
     extra += cofamily ? 2u * fields + 8u : 0u;
   }
-  m->defs = arena_alloc(arena, (decls->count + extra + 1u) * sizeof *m->defs);
-  m->families = arena_alloc(arena, (decls->count + extra + 1u) * sizeof *m->families);
+  m->defs = arena_alloc(arena, (decls->count + extra + saved_defs + 1u) * sizeof *m->defs);
+  m->families = arena_alloc(arena, (decls->count + extra + saved_families + 1u) * sizeof *m->families);
   m->ctors = arena_alloc(arena, (ctors + 1u) * sizeof *m->ctors);
   if (m->defs == NULL || m->families == NULL || m->ctors == NULL)
     return diag_fail(diag, "OOM", NULL, "out of memory");
-  m->def_cap = (uint32_t)(decls->count + extra);
-  m->family_cap = (uint32_t)(decls->count + extra);
+  m->def_cap = (uint32_t)(decls->count + extra + saved_defs);
+  m->family_cap = (uint32_t)(decls->count + extra + saved_families);
   m->ctor_cap = (uint32_t)ctors;
+  m->reading = USE_CONVERSION;
+  return 1;
+}
+
+int check_at(Machine *m, const DeclList *decls, size_t i) {
+  Checker c;
   memset(&c, 0, sizeof c);
   c.m = m;
   c.decls = decls;
-  for (i = 0; i < decls->count; i++) {
-    checker_reset(&c, i, decls->items[i].name);
-    if (!check_decl(&c, &decls->items[i]))
+  checker_reset(&c, i, decls->items[i].name);
+  if (decls->items[i].origin == ORIGIN_PROGRAM) ++m->checked_program;
+  return check_decl(&c, &decls->items[i]);
+}
+
+int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag) {
+  if (!check_start(arena, decls, m, diag, 0, 0, 0)) return 0;
+  for (size_t i = 0; i < decls->count; i++) {
+    if (!check_at(m, decls, i))
       return 0;
     /* The other sorts of a block are checked with its first sort. */
     i += decls->items[i].kind == DECL_FAMILY && decls->items[i].block_count > 1u ? decls->items[i].block_count - 1u : 0u;
   }
   m->def = NULL;
   return 1;
+}
+
+int check_db_name(Machine *m, const char *name) {
+  Checker c = {0};
+  TokenList tokens;
+  Diag scratch;
+  diag_init(&scratch);
+  c.m = m;
+  size_t n = strlen(name);
+  return n && n < sizeof scratch.def &&
+    lex_source(m->arena, "name", name, n, &tokens, &scratch) &&
+    tokens.count == 2 && tokens.items[0].kind == TOK_IDENT &&
+    tokens.items[0].len == n && name_owner(&c, name) == NULL;
+}
+
+const Value *check_signature(Machine *m, const DeclList *decls) {
+  Checker c = {0};
+  uint64_t level = 0;
+  c.m = m;
+  c.decls = decls;
+  checker_reset(&c, 0, "find");
+  m->fuel = EVAL_FUEL_STEPS;
+  return here(&c, check_type(&c, decls->items[0].type, &level));
+}
+
+/* Replay only the two endpoint conversions under the original binders.
+   Regenerate the checked witness when a convertible pair of ends moves.
+   No syntax inference or declaration checking is involved. */
+static const Core *replay_path(Checker *c, const Value *type, const Core *term, int refl) {
+  if (!type || !term || c->level >= CHECK_DEPTH_LIMIT) return NULL;
+  if (type->kind == VAL_PI && term->kind == CORE_LAM) {
+    const Value *x = val_var(c->m, c->level);
+    const Value *next = closure_apply(c->m, type, x);
+    c->env = env_push(c->m, c->env, x);
+    if (!c->env) return NULL;
+    ++c->level;
+    const Core *inner = replay_path(c, next, term->b, refl);
+    return inner == term->b ? term : core_bind(c, CORE_LAM, term->name, term->a, inner);
+  }
+  if (type->kind != VAL_PATHP) return refl ? NULL : term;
+  if (refl) return refl_witness(c, type);
+  if (term->kind == CORE_PLAM) {
+    const Value *a = at(c, term->b, val_iend(c->m, 0));
+    const Value *b = at(c, term->b, val_iend(c->m, 1));
+    if (!path_ends(c, type, a, b)) return NULL;
+  }
+  return term;
+}
+
+int replay_endpoints(Machine *m, DefInfo *info) {
+  Checker c = {0};
+  c.m = m;
+  if (value_has_type_ctor(&c, info->type, 0, 0))
+    return FAIL(&c, "REFUSE_CELL", "a path endpoint contains a type constructor");
+  info->body = replay_path(&c, info->type, info->body, info->reflexivity);
+  info->value = NULL;
+  return info->body != NULL && !m->diag->set;
 }

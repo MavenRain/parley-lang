@@ -16,9 +16,12 @@ Source archive in vendor, 2990966 bytes. SHA-256 in vendor/SHA256SUMS.
 SHA3-256 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
 SQLite flags in Makefile (SQLITE_FLAGS), from errand-lang
 8de8edd5ee4ea5e2f581be0a189ab23283ce5e56.
-Optional hash timing, OpenSSL 4.1.0 via /opt/homebrew/opt/openssl.
+S3 requires local OpenSSL 4.1.0 libcrypto and headers via /opt/homebrew/opt/openssl.
+Set OPENSSL to the local prefix if needed. No download runs during the build.
 Port source for S2 and later, errand-lang 6e2f63ef95ab55cdcb1518089db327af6e8160a0.
 Source tree 921783a06b5ea5deeef700260e11a97076ee885f. See docs/KERNEL.md.
-Definition keys use SHA-384. See probe/CAPABILITY.md for the comparison.
-Offline S1 and S2 validation on 2026-12-13. Run make check at the
-repository root. See docs/VALIDATION.md for the two acceptance criteria.
+S3 links the pinned SQLite object with the probe flags above.
+Storage format 1 uses all 48 bytes of SHA-384. See docs/STORAGE.md.
+Optional local timings use make probe-hash and make probe-db.
+Run make check at the repository root. See docs/VALIDATION.md for
+the offline probes, scalar target and S3 storage checks.

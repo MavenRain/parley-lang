@@ -1,10 +1,10 @@
-# S2 kernel and scalar execution
+# Kernel and scalar execution
 
 The unit of admission is the full source file with its embedded domain.
 `build/langc check FILE` checks every declaration and proves each scalar
 entry safe. The same check runs before `eval`, `ir`, `abi` and `build`.
 Checking a library does not make every library value an executable.
-There is no prompt ABI or persistent store in S2.
+S3 adds [storage](STORAGE.md). There is no prompt ABI.
 
 ## Port record
 
@@ -39,6 +39,15 @@ are `Type 0` and `Type 1`, with no cumulativity. The checker verifies
 the types of Pi and Sigma domains and codomains in their contexts.
 `Fin n` has elements below `n`. Literals require a known bound. A
 `Nat` is never an unchecked cast to a finite index.
+
+**Inference and storage.** An ordinary declaration may use
+`def seed := 1` when its body determines a type. Checked forms such
+as `refl` still need an expected type. Storage uses the same checker
+on the submitted batch and restores checked dependencies from Core.
+It records value reads during checking, including reads for type
+conversion, and retains enough syntax to replay path endpoints.
+Both paths call `lower_definition` and `ir_verify` on scalar entries.
+Only the file commands emit or run code.
 
 **Conversion.** Evaluation opens binders with fresh levels and compares
 normal forms. Computation includes beta, projections, cases, primitive

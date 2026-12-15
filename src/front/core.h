@@ -221,12 +221,14 @@ typedef struct {
   const Value *kan_fn;
   const Value *kan_arg;
   const Value *forced;
+  int opaque;
 } Deferred;
 
 /* Lazy endpoints of a VAL_PATHP value: evaluated in the closure's env on demand. */
 typedef struct {
   const Core *cores[2];
   const Value *vals[2];
+  int opaque;
 } PathEnds;
 
 /* The head is de Bruijn index 0. */
@@ -313,15 +315,29 @@ typedef struct {
   uint32_t block_first;
   uint32_t block_count;
   int is_cocell_pos;
+  const char *cocell_name;
 } FamilyInfo;
 
 typedef struct {
   const char *name;
   Origin origin;
   const Core *body;
+  const Core *annotation; /* retain references lost on normalization */
+  int reflexivity; /* the body is generated from the path endpoints */
   const Value *type;
   const Value *value; /* computed when first used */
 } DefInfo;
+
+/* A recorded read distinguishes a syntactic reference from a use of its
+   value. The checker supplies a narrower obligation only at a rule with
+   an independent replay procedure. */
+enum {
+  USE_REFERENCE = 1,
+  USE_CONVERSION = 2,
+  USE_ENDPOINT = 4,
+  USE_ARITHMETIC = 8,
+  USE_ANNOTATION = 16
+};
 
 /* The checked program and the evaluation state. No global state: every
    function gets this context. */
@@ -338,6 +354,16 @@ typedef struct Machine {
   CtorInfo *ctors;
   uint32_t ctor_count;
   uint32_t ctor_cap;
+  unsigned char *reads; /* optional, def_cap entries during admission */
+  uint32_t *read_order;
+  uint32_t read_count;
+  unsigned char *family_reads; /* optional, family_cap entries during admission */
+  uint32_t *family_read_order;
+  uint32_t family_read_count;
+  unsigned char reading;
+  unsigned in_def;
+  unsigned speculative;
+  uint32_t checked_program;
   unsigned depth;
   int specializing; /* Set only while lowering a checked executable. */
   uint64_t fuel;
@@ -354,6 +380,22 @@ typedef struct GlueRec {
   const Value *raw;
   const struct GlueRec *next;
 } GlueRec;
+
+static inline void machine_read_def(Machine *m, uint32_t d, unsigned char role) {
+  if (!m->reads || d >= m->def_cap)
+    return;
+  if (!m->reads[d])
+    m->read_order[m->read_count++] = d;
+  m->reads[d] |= role;
+}
+
+static inline void machine_read_family(Machine *m, uint32_t f) {
+  if (!m->family_reads || f >= m->family_cap)
+    return;
+  if (!m->family_reads[f])
+    m->family_read_order[m->family_read_count++] = f;
+  m->family_reads[f] |= USE_REFERENCE;
+}
 
 /* Each function returns NULL (or 0) after a diagnostic. A NULL input gives a
    NULL result, so a caller can test once at the end. */
@@ -378,6 +420,7 @@ const Value *ival_face(Machine *m, const Value *r, uint32_t level, int side);
    checker context binds only variables, so this is the act of C on the
    context. Returns 0 after a diagnostic. */
 int env_face(Machine *m, const Env *env, const IConj *c, const Env **out);
+const Value *val_face(Machine *m, const Value *v, const IConj *c);
 /* P @ R. A and B are the ends of P (NULL only in a value that conversion
    alone reads). A neutral P at i0 gives A, at i1 gives B. */
 const Value *path_apply(Machine *m, const Value *p, const Value *r, const Value *a, const Value *b);
@@ -407,6 +450,8 @@ const Core *quote_value(Machine *m, uint32_t level, const Value *v);
 /* Writes V in the surface syntax. NAMES gives the names of the levels below
    NAME_COUNT. */
 int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap);
+int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap, int *unprintable);
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field);
+int op_arity_ok(Op op, uint32_t argc);
 
 #endif

@@ -1,0 +1,5 @@
+-- One explicit interval witness and an independent derived equality.
+def count : Nat := 1
+def byInterval : (x : Nat) -> Path (Prod Nat Nat)
+  (pair count x) (pair count x) := fun x (i : I) => pair count x
+def byRefl : Path Nat count count := refl

@@ -66,7 +66,8 @@ only supplies the pin and the starting point for the S1 probe.
   SHA-384 under Q-S1-10. It led six candidates on this host for the
   stated mix and an assumed 128-bit generic quantum collision target.
   [Hash measurements](../probe/CAPABILITY.md#definition-hash) give the
-  limits. Recheck real Core sizes before freezing the S3 file format.
+  limits. The [S3 measurements](../probe/CAPABILITY.md#checked-definitions-and-updates)
+  cover checked definitions and graph changes for format 1.
 - T3. `langc build` emits **one** `NAME.mjs`. It contains the module bytes,
   entry manifest and fixed JavaScript launcher and adapter code. No sidecar
   Wasm, TypeScript or declaration file. Only the probe uses separate WAT
@@ -128,7 +129,8 @@ productive request steps. `check --json` reports discharged laws.
 
 ## 4. The codebase database
 
-Port the database to one portable `parley.db`. Store immutable `def` rows
+S3 implements this contract in [STORAGE](STORAGE.md). Store the graph
+in one portable `parley.db`. Use immutable `def` rows
 (key, canonical Core and resolved type), `name` (namespace, name, key),
 `dep` (explicit-call and conversion dependency source and target keys),
 checked conversion and resource obligations, and `law` (statement and proof).

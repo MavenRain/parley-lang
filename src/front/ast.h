@@ -61,7 +61,7 @@ typedef struct {
 } Ctor;
 
 typedef enum {
-  DECL_DEF,    /* def [rec] name : type := body */
+  DECL_DEF,    /* def [rec] name [: type] := body */
   DECL_AXIOM,  /* axiom name : type */
   DECL_FAMILY, /* family name params [: index] := ctor | ... [and ...] */
   DECL_COFAMILY /* cofamily name params := corec field*: elaborated */

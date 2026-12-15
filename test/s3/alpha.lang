@@ -1,0 +1,4 @@
+-- Change the display name, binder names, spaces and source positions.
+def choose : Nat -> Nat -> Nat :=
+  fun (left right : Nat) => left
+def selected : Nat := choose 9 4

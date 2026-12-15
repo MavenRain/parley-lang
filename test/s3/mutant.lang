@@ -1,0 +1,3 @@
+def seed : Nat := 2
+def identical : Nat := seed
+def frozen : Path Nat identical 1 := refl

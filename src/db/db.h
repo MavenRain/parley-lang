@@ -1,0 +1,10 @@
+/* The single-threaded storage entry point. Returns -1 for a non-DB command. */
+#ifndef PARLEY_DB_H
+#define PARLEY_DB_H
+
+#define DB_KEY_BYTES 48
+#define DB_FORMAT 1
+#define DB_APP_ID 0x504c5931
+int db_command(int argc, char **argv);
+
+#endif

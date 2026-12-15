@@ -3,8 +3,8 @@
 The [design](design/DESIGN.md) gives the
 requirements. [PLAN section 1](docs/PLAN.md#1-rulings) records the
 user's 16 answers and the pinned port source. The requirements below
-describe the intended language. S2 runs the [kernel and scalar
-target](docs/KERNEL.md) and the S1 offline probes.
+describe the intended language. S3 implements [checked storage](docs/STORAGE.md)
+alongside the [kernel and scalar target](docs/KERNEL.md) and S1 probes.
 [CAPABILITY](probe/CAPABILITY.md) separates measurements
 from documented features and open checks.
 
@@ -37,7 +37,7 @@ declaration. A selected executable entry must have the B8 `Entry` type
 in section 5, carrying its static `InputLimits` and finite resource
 contract. A batch of library definitions may have no entry.
 
-In S2, reject program `family` declarations, `axiom`,
+Reject program `family` declarations, `axiom`,
 `def rec`, direct or mutual recursion, forward references, duplicate or
 reserved names, shadowing of core or domain names, unresolved names,
 arity and type errors, unsupported universe levels and invalid literals.
@@ -50,7 +50,9 @@ into the adapter. An unsupported lowering is a compile-time refusal.
 
 ### Checked definitions and changes
 
-R6 to R8 and Q-S1-1, 10 and 11 govern `parley.db`.
+R6 to R8 and Q-S1-1, 10 and 11 govern `parley.db`. See
+[format 1](docs/STORAGE.md#format-1) and [validation](docs/VALIDATION.md).
+The checker accepts `def NAME := TERM` when the body synthesizes a type.
 
 - Store parley-lang definitions only. No TypeScript syntax, declarations,
   emitted type files or SDK objects. The fixed JS boundary may use
@@ -432,7 +434,7 @@ kit's Wasm writer. Apply this project's specification to every port.
   42 without an engine flag. Only a local promise was exercised.
 - **Probe-forced.** TinyCC and SQLite 3.54.1 passed a disposable
   transaction, reopen, separate-reader check, rollback and failed open.
-  S1 did not implement `langc add` or a canonical encoder.
+  S3 uses the same SQLite build for `langc add` and graph queries.
 - **Probe-forced.** ACP negotiated a session. Codex completed one
   read-only turn. Pi constructed an isolated session. The ACP and Pi
   live checks remain blocked. The S1 prompt allowance has ended.
@@ -460,13 +462,13 @@ remains. The implementation choices below still need verification.
 | Q-S1-12, 13, 14 | Two restricted modes. One S1 attempt allowed per provider. Publish static prompt and time bounds before dispatch. |
 | Q-S1-15, 16 | User installs S10 drafts. Keep account-wide funding and placeholders pending user values. Wait for approval before listing. |
 
-### Verification still needed
+### Verification by slice
 
 | ID | Issue | What closes it |
 |---|---|---|
 | O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) with computational paths, formation, erasure, refusals and an emitted-module scan. Recheck these obligations for each extension. |
-| O2 | Key format, speed and security assumptions | S3 fixes the canonical version, test vectors and collision refusal. Retime SHA-384 on real definitions and graph changes. Revisit the selection before freezing if the workload, security target or leader changes. |
-| O3 | Reusing type checks in a dependent graph | S3 records dependencies on conversions as well as explicit calls. Test equal-type substitution that changes a proof, a shifted inference, a stale reader, a failed transaction and graph repair. After export and reimport compare canonical definitions and keys. Require zero redundant dependent type checks on a valid same-type change. |
+| O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Two vectors and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
+| O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates). The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs and bounds, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
 | O4 | Task paths with effects, tie order and resource accounting | S5 gives checked eliminators and negative examples. S6 compares both engines against the mock evaluator for all bounded orders including ties, simultaneous faults, cancellation and regrouping. Demonstrate isolation or refusal of interference. |
 | O5 | Event representation, stream scope, decode and ABI | S4 to S8 fix the codec and byte layout. Test split UTF-8, snapshots, empty output, missing counts, duplicate or late events, terminal errors and overflow. Demonstrate scoped consumption in a dialog, or revise the observation interface while retaining the stream. |
 | O6 | SDK capabilities and confinement | S7 verifies the three package versions on both runtimes, role and mode enforcement, buffering, retry control, loss of session and cancellation. Use offline fixtures for each fault. Require verified ACP policy, a configured Pi model and fresh approval for any later live attempts. |
@@ -488,4 +490,5 @@ the work.
 | M3 | S11 discovery and gated funding work, S12 measurement. Continue safety and performance checks throughout. |
 
 **M0 in progress.** S1 supplies the specification, probes and corpus.
-S2 adds the kernel and bounded scalar target. S3 storage comes next.
+S2 adds the kernel and bounded scalar target. S3 stores checked graphs.
+S4 adds core data next.

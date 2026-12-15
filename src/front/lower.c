@@ -1470,9 +1470,20 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   return 1;
 }
 
+int lower_definition(Machine *m, uint32_t i, IrFunc *func, int *is_entry) {
+  Entry e;
+  m->fuel = EVAL_FUEL_STEPS;
+  *is_entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e);
+  if (m->diag->set) return 0;
+  if (!*is_entry) return 1;
+  m->specializing = 1;
+  int ok = lower_entry(m, i, &e, func);
+  m->specializing = 0;
+  return ok && !m->diag->set;
+}
+
 int lower_program(Machine *m, IrProgram *prog) {
   IrFunc *funcs = arena_alloc(m->arena, ((size_t)m->def_count + 1u) * sizeof *funcs);
-  Entry e;
   size_t n = 0;
   uint32_t i;
   int entry;
@@ -1481,16 +1492,8 @@ int lower_program(Machine *m, IrProgram *prog) {
   if (funcs == NULL)
     return diag_fail(m->diag, "OOM", m->def, "out of memory");
   for (i = 0; i < m->def_count; i++) {
-    m->fuel = EVAL_FUEL_STEPS;
-    entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e);
-    if (m->diag->set) return 0;
-    if (entry) {
-      m->specializing = 1;
-      int ok = lower_entry(m, i, &e, &funcs[n]);
-      m->specializing = 0;
-      if (!ok || m->diag->set) return 0;
-      ++n;
-    }
+    if (!lower_definition(m, i, &funcs[n], &entry)) return 0;
+    if (entry) ++n;
   }
   prog->func_count = n;
   return 1;

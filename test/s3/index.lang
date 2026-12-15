@@ -1,0 +1,4 @@
+def width : Nat := 3
+def index : Fin width := 2
+def selected : Nat := finValue width index
+def indexLaw : Path Nat selected 2 := refl

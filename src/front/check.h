@@ -20,6 +20,13 @@ typedef struct {
 /* Checks the domain declarations, then the program, into M. Returns 1, or 0
    after a diagnostic. */
 int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag);
+/* Storage restores checked declarations between calls to check_at. */
+int check_start(Arena *arena, const DeclList *decls, Machine *m, Diag *diag,
+                uint32_t saved_defs, uint32_t saved_families, uint32_t saved_ctors);
+int check_at(Machine *m, const DeclList *decls, size_t index);
+int check_db_name(Machine *m, const char *name);
+const Value *check_signature(Machine *m, const DeclList *decls);
+int replay_endpoints(Machine *m, DefInfo *info);
 /* Returns 1 when TYPE is the type of an entry. */
 int entry_of(Machine *m, const Value *type, Entry *out);
 int entry_eval(Machine *m, uint32_t d, const Entry *e, const uint64_t *args,

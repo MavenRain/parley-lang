@@ -9,6 +9,7 @@
 /* build/domain.c holds the bytes of domain/domain.lang (gen/embed.c). */
 extern const unsigned char domain_source[];
 extern const size_t domain_source_len;
+int read_source(Arena *arena, const char *path, char **out, size_t *len, Diag *diag);
 
 /* Parses the embedded domain file, then the program, into one list. */
 int front_load(Arena *arena, const char *source, const char *text, size_t len, DeclList *out, Diag *diag);

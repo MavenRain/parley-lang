@@ -264,17 +264,17 @@ accepts no path, compares the full joined row after close and reopen,
 checks a separate reader, rejects a 47-byte key, a text key and deletion
 of a referenced row, then verifies rollback on disk. It closes handles
 and removes its own file and directory. The 48-byte values are fixtures.
-S3 still needs real hashing, dependency checks, busy and disk failures,
-migration tests and transaction diagnostics. Serialize access to this
-single-thread build. Foreign keys must be enabled on each writer.
+[S3 storage](../docs/STORAGE.md) uses this same object. It serializes
+SQLite calls, enables and verifies foreign keys on each writer, rejects
+unknown versions and tests failure and rollback on disposable graphs.
 
 ## Definition hash
 
 **Selection under Q-S1-10.** Use SHA-384 with all 48 bytes. The user
 specified a speed and security criterion, without naming an algorithm,
 platform, input distribution or bit target. I chose the following
-comparison for immutable reference keys. Retest with real resolved
-definitions before S3 freezes the format.
+comparison for immutable reference keys. The
+[S3 retest](#checked-definitions-and-updates) uses resolved definitions.
 
 **Assumption.** A collision between distinct definitions matters. I used
 a target of roughly 128 bits against generic quantum collision search.
@@ -317,10 +317,52 @@ four-shape averages in ns/key, lower is better.
 
 SHA-384 led this mix in all three runs. For the smallest input SHA-512
 led, for example 160.2 versus 178.0 ns in run 3. No universal speed
-ranking follows. This measures digest computation only. The database
-must still compare canonical bytes on a key hit, reject a mismatch
-and version any future encoding or digest change. Logs are
+ranking follows. This measures digest computation only. S3 compares
+canonical bytes on a key hit and rejects a mismatch. Version any
+future encoding or digest change. The S1 logs are
 `hash-1.log`, `hash-2.log` and `hash-3.log`. Timing is outside the gate.
+
+### Checked definitions and updates
+
+`make probe-db` builds [db-speed.c](db-speed.c) with TinyCC. Run
+`build/probe/db-speed` twice more for three samples of the same work.
+The probe builds private graphs from six examples, the labelled and
+univalence cases in `test/s2` and the five declarations in
+`test/s3/graph.lang`. It applies `change.lang` to the last graph.
+One submitted check changes five keys, with four rehashes, one law
+and four scalar budgets.
+
+| Format 1 workload | Keys | Target occurrences | Total bytes | Smallest | Largest |
+|---|---:|---:|---:|---:|---:|
+| Checked definitions | 97 | 157 | 20958 | 42 | 1366 |
+| Changed graph | 5 | 7 | 701 | 42 | 357 |
+
+The probe rebuilds the lengths and references at each candidate width.
+It first reproduces every SHA-384 key from the writer. Each of 19
+rotated rounds warms up with eight passes and then measures at least
+4096 keys. Timings include key substitution in dependency order and
+the digest calls. Parsing, checking, framing and SQLite are outside
+the timer. Columns give median process CPU nanoseconds per key, in run
+order, on the [pinned host](../PIN) with OpenSSL 4.1.0.
+
+| Candidate | Bytes | Definitions 1 / 2 / 3 | Update 1 / 2 / 3 |
+|---|---:|---:|---:|
+| SHA-384 | 48 | 402.3 / 406.9 / 400.6 | 261.2 / 244.4 / 257.1 |
+| SHA-512 | 64 | 433.7 / 432.0 / 426.0 | 382.2 / 362.4 / 377.3 |
+| SHA3-384 | 48 | 910.8 / 951.6 / 941.0 | 713.2 / 649.0 / 672.9 |
+| SHA3-512 | 64 | 1300.4 / 1309.0 / 1373.8 | 915.1 / 887.6 / 925.4 |
+| BLAKE2b-512 | 64 | 850.4 / 866.7 / 898.1 | 594.6 / 562.4 / 602.2 |
+| SHAKE256 | 48 | 797.9 / 792.1 / 825.5 | 582.0 / 553.2 / 581.2 |
+
+SHA-384 led both workloads on both clocks in these three runs. Its
+elapsed medians were 599.1, 1380.0 and 449.1 ns/key on definitions
+and 2456.6, 271.5 and 343.7 on updates. The earlier elapsed-only
+measurements led with SHA-384 in three runs on definitions and all
+four on updates. In the fourth definition run SHA-512 took 2518.3
+against 3521.7 for SHA-384, with the latter's quartiles at 428.2 and
+11157.5. This variation prompted the paired CPU measurements. Wall
+time depends on scheduling. O2 retains the Q-S1-10 choice under the
+stated assumptions. No timing threshold gates a build.
 
 ## Three SDKs
 

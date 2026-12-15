@@ -5,8 +5,9 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**S2 runs the Cubical checker and bounded scalar entries.** The examples
-use the sample domain, checked cells and cocells. They cannot send prompts.
+**S3 stores checked definitions and their proofs in one SQLite file.**
+The examples use the sample domain, checked cells and cocells. Only
+bounded scalar entries run. They cannot send prompts.
 Run `make check` from the repository root to build with TinyCC, compare
 source evaluation, the IR interpreter and WebAssembly on Node and Deno,
 and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
@@ -25,9 +26,26 @@ The two evaluations print `42` and `none`. The host prints `42`.
 if both engines agree. See [the kernel and safety rules](docs/KERNEL.md)
 for proof obligations, refusals and limits.
 
-The goal is to reject any program that can cause a runtime error. The plan
-calls for a single file of checked definitions keyed by hash and a
-WebAssembly executable that uses JavaScript Promise Integration (JSPI).
+## Store a checked graph
+
+Use a fresh path under `build` for this example. Without `--db PATH`,
+the storage commands use `parley.db` in the current directory.
+
+```text
+build/langc --db build/demo.db add test/s3/graph.lang
+build/langc --db build/demo.db callers seed
+build/langc --db build/demo.db add test/s3/change.lang
+build/langc --db build/demo.db type via
+build/langc --db build/demo.db find Nat
+```
+
+The second add checks one declaration and rehashes four dependents.
+It replays a law and checks the scalar bounds. A failed proof leaves
+the previous graph in place. See [storage](docs/STORAGE.md) for rename,
+impact queries, repair, diagnostics and portable snapshots.
+
+The goal is to reject any program that can cause a runtime error. The
+planned executable uses JavaScript Promise Integration (JSPI).
 The target is one JavaScript module with embedded Wasm for Node and Deno.
 The planned providers are Antigravity ACP, Codex and Pi. The S1 probes
 do not install the adapters.

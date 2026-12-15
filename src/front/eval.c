@@ -56,6 +56,11 @@ static const unsigned char OP_ARITY[] = {
   [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3,
 };
 
+int op_arity_ok(Op op, uint32_t argc) {
+  return (unsigned)op < sizeof OP_ARITY &&
+    (OP_ARITY[op] == VARIES || OP_ARITY[op] == argc);
+}
+
 typedef enum {
   SCRUT_VALUE,
   SCRUT_NEUTRAL
@@ -406,16 +411,28 @@ const Value *ival_face(Machine *m, const Value *r, uint32_t level, int side) {
 }
 
 static const Value *observe(Machine *m, Observer obs, const Env *env, const Core *p);
-static const Value *val_face(Machine *m, const Value *v, const IConj *c);
 static const Value *kan_apply(Machine *m, const Value *k, const Value *r);
 
 static const Value *force(Machine *m, const Env *e) {
   Deferred *d = e->deferred;
   if (!d) return e->value;
-  if (!d->forced)
-    d->forced = d->kan_fn != NULL ? kan_apply(m, d->kan_fn, d->kan_arg) :
-                d->observer.term ? observe(m, d->observer, d->scope, d->term) :
-                                   eval_core(m, d->scope, d->term);
+  if (!d->forced) {
+    unsigned char *outer = m->reads;
+    if (d->opaque) {
+      m->reads = NULL;
+      m->in_def++;
+    }
+    const Value *v = d->kan_fn != NULL ? kan_apply(m, d->kan_fn, d->kan_arg) :
+                     d->observer.term ? observe(m, d->observer, d->scope, d->term) :
+                                        eval_core(m, d->scope, d->term);
+    if (d->opaque) {
+      m->reads = outer;
+      m->in_def--;
+    }
+    if (!d->opaque && m->speculative > 0u)
+      return v;
+    d->forced = v;
+  }
   return d->forced;
 }
 
@@ -555,6 +572,7 @@ const Env *env_defer(Machine *m, const Env *into, const Env *scope, const Core *
   }
   d->term = term;
   d->scope = scope;
+  d->opaque = m->in_def > 0u;
   e->next = into;
   e->deferred = d;
   return e;
@@ -573,6 +591,7 @@ static const Env *env_defer_kan(Machine *m, const Env *into, const Value *fn, co
   }
   d->kan_fn = fn;
   d->kan_arg = arg;
+  d->opaque = m->in_def > 0u;
   e->next = into;
   e->deferred = d;
   return e;
@@ -610,10 +629,18 @@ const Value *def_value(Machine *m, uint32_t index) {
   if (index >= m->def_count)
     return internal(m, "an unknown definition");
   d = &m->defs[index];
+  machine_read_def(m, index, m->reading);
   if (d->value == NULL) {
       if (d->body == NULL)
         return internal(m, "a definition has no body");
+      /* Nested evaluation is behind this target's key. A warm cache
+         must record the same dependency as a cold one. */
+      unsigned char *outer = m->reads;
+      m->reads = NULL;
+      m->in_def++;
       d->value = eval_core(m, NULL, d->body);
+      m->in_def--;
+      m->reads = outer;
   }
   return d->value;
 }
@@ -781,8 +808,21 @@ const Value *path_apply(Machine *m, const Value *p, const Value *r, const Value 
 const Value *pathp_end(Machine *m, const Value *v, uint32_t side) {
   if (v == NULL || v->kind != VAL_PATHP || side >= 2u || v->path_ends == NULL)
     return NULL;
-  if (v->path_ends->vals[side] == NULL && v->path_ends->cores[side] != NULL)
-    v->path_ends->vals[side] = eval_core(m, v->env, v->path_ends->cores[side]);
+  if (v->path_ends->vals[side] == NULL && v->path_ends->cores[side] != NULL) {
+    unsigned char *outer = m->reads;
+    if (v->path_ends->opaque) {
+      m->reads = NULL;
+      m->in_def++;
+    }
+    const Value *end = eval_core(m, v->env, v->path_ends->cores[side]);
+    if (v->path_ends->opaque) {
+      m->in_def--;
+      m->reads = outer;
+    }
+    if (!v->path_ends->opaque && m->speculative > 0u)
+      return end;
+    v->path_ends->vals[side] = end;
+  }
   return v->path_ends->vals[side];
 }
 
@@ -964,15 +1004,27 @@ static const Value *reduce_fold_list(Machine *m, const Value *const *a) {
 
 /* The number of constructors of the block of F, or of F. */
 static uint32_t block_ctors(const Machine *m, const FamilyInfo *f) {
+  if (f->block_count <= 1u)
+    return f->ctor_count;
+  if (f->block_first >= m->family_count || f->block_count > m->family_count - f->block_first)
+    return 0u;
+  const FamilyInfo *first = &m->families[f->block_first];
   const FamilyInfo *last = &m->families[f->block_first + f->block_count - 1u];
-  return f->block_count > 1u ? last->first_ctor + last->ctor_count - m->families[f->block_first].first_ctor : f->ctor_count;
+  if (last->first_ctor < first->first_ctor || last->first_ctor > m->ctor_count ||
+      last->ctor_count > m->ctor_count - last->first_ctor)
+    return 0u;
+  return last->first_ctor + last->ctor_count - first->first_ctor;
 }
 
 /* The result type of a fold at FAMILY: CASES[NCASES], or for a block of n
    sorts the target of FAMILY in the n targets before it. */
 static const Value *fold_res(const Machine *m, uint32_t family, const Value *const *cases, uint32_t ncases) {
   const FamilyInfo *f = &m->families[family];
-  return f->block_count > 1u ? cases[ncases - f->block_count + (family - f->block_first)] : cases[ncases];
+  if (f->block_count <= 1u)
+    return cases[ncases];
+  if (ncases < f->block_count || family < f->block_first || family - f->block_first >= f->block_count)
+    return NULL;
+  return cases[ncases - f->block_count + (family - f->block_first)];
 }
 
 static Core *new_core(Machine *m, CoreKind kind);
@@ -2998,6 +3050,7 @@ static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const
       }
       pe->cores[0] = v->path_ends->cores[0];
       pe->cores[1] = v->path_ends->cores[1];
+      pe->opaque = v->path_ends->opaque;
       pe->vals[0] = v->path_ends->vals[0] == NULL ? NULL : val_isubst(m, v->path_ends->vals[0], level, s);
       pe->vals[1] = v->path_ends->vals[1] == NULL ? NULL : val_isubst(m, v->path_ends->vals[1], level, s);
       if ((v->path_ends->vals[0] != NULL && pe->vals[0] == NULL) ||
@@ -3148,7 +3201,7 @@ static int is_raw_clos_arg(ClosTag tag, uint32_t i) {
 
 /* Restrict V to the face conjunction C, re-reducing Glue, glue, unglue,
    systems, path constructors, and stuck eliminators whose intervals simplify. */
-static const Value *val_face(Machine *m, const Value *v, const IConj *c) {
+const Value *val_face(Machine *m, const Value *v, const IConj *c) {
   const Value **args;
   const Value *r = v;
   Value *out;
@@ -3293,6 +3346,7 @@ static const Value *val_face(Machine *m, const Value *v, const IConj *c) {
         }
         pe->cores[0] = v->path_ends->cores[0];
         pe->cores[1] = v->path_ends->cores[1];
+        pe->opaque = v->path_ends->opaque;
         pe->vals[0] = pe0;
         pe->vals[1] = pe1;
         *out = *v;
@@ -3741,14 +3795,15 @@ static const Value *observe_inner(Machine *m, Observer obs, const Env *env, cons
   const Core *c = obs.term;
   const Core *arm;
   uint32_t skip;
-  if (p->kind == CORE_GLOBAL && p->index < m->def_count) {
+  if (!m->reads && p->kind == CORE_GLOBAL && p->index < m->def_count) {
     const DefInfo *d = &m->defs[p->index];
     if (!d->value && d->body) return observe(m, obs, NULL, d->body);
   }
   if (p->kind == CORE_VAR) {
     const Env *e = env;
     for (uint32_t i = 0; i < p->index && e; ++i) e = e->next;
-    if (e && e->deferred && !e->deferred->forced && !e->deferred->observer.term && !e->deferred->kan_fn)
+    if (e && e->deferred && !e->deferred->forced && !e->deferred->opaque &&
+        !e->deferred->observer.term && !e->deferred->kan_fn)
       return observe(m, obs, e->deferred->scope, e->deferred->term);
   }
   if (p->kind == CORE_APP) {
@@ -3872,6 +3927,7 @@ static const Value *eval_pathp(Machine *m, const Env *env, const Core *c) {
   pe->cores[1] = c->args[1];
   pe->vals[0] = NULL;
   pe->vals[1] = NULL;
+  pe->opaque = m->in_def > 0u;
   v->kind = VAL_PATHP;
   v->path_ends = pe;
   return v;
@@ -4375,6 +4431,7 @@ typedef struct {
   size_t cap;
   size_t len;
   int full;
+  int unprintable;
   const char *const *names;
   uint32_t name_count;
   const char *extra[PRINT_NAMES_MAX];
@@ -4401,6 +4458,7 @@ static void print_op_name(Printer *p, const Value *v) {
   /* Generated cofamily names have no spelling in the surface lexer. */
   if (strchr(name, '.') != NULL || strcmp(name, "?") == 0) {
     put(p, "?");
+    p->unprintable = 1;
     p->full = 1;
     return;
   }
@@ -4413,6 +4471,7 @@ static const char *var_name(Printer *p, uint64_t level) {
   if (level >= p->name_count && level - p->name_count < p->extra_count && level - p->name_count < PRINT_NAMES_MAX)
     return p->extra[level - p->name_count];
   put(p, "_");
+  p->unprintable = 1;
   p->full = 1;
   return "";
 }
@@ -4458,9 +4517,20 @@ static void print_binder(Printer *p, const Value *v) {
   const char *name = v->name != NULL ? v->name : "x";
   char fresh[32];
   uint32_t suffix = 0;
+  /* A cocell elaborates D A to D.pos -> A. Print its live public name. */
+  if (v->kind == VAL_PI && v->name == NULL && v->dom != NULL && val_is(v->dom, OP_FAMILY) &&
+      v->dom->inst < p->m->family_count && p->m->families[v->dom->inst].is_cocell_pos &&
+      p->m->families[v->dom->inst].cocell_name != NULL) {
+    const Value *body = closure_apply(p->m, v, val_var(p->m, level));
+    put(p, p->m->families[v->dom->inst].cocell_name);
+    put(p, " ");
+    print_value(p, body, 1);
+    return;
+  }
   /* These generated closures can depend on hidden position types. */
   if (name[0] == '.') {
     put(p, "?");
+    p->unprintable = 1;
     p->full = 1;
     return;
   }
@@ -4611,6 +4681,7 @@ static void print_other(Printer *p, const Value *v, int atom) {
      source syntax when replay would resolve an unknown or unrelated name. */
   if ((v->kind == VAL_OP || v->kind == VAL_STUCK) && v->op == OP_FIN_CASE) {
     put(p, "?");
+    p->unprintable = 1;
     p->full = 1;
     return;
   }
@@ -4701,8 +4772,8 @@ static void print_value(Printer *p, const Value *v, int atom) {
     /* A family fold omits RES. A block fold prints its targets first. */
     if (v->op == OP_FOLD_FAMILY) {
       const FamilyInfo *f = &p->m->families[v->inst];
-      count--;
-      if (f->block_count > 1u) {
+      if (count > 0u) count--;
+      if (f->block_count > 1u && count >= f->block_count) {
         count -= f->block_count;
         for (i = 0; i < f->block_count; i++) {
           put(p, " ");
@@ -4725,8 +4796,10 @@ static void print_value(Printer *p, const Value *v, int atom) {
   p->depth--;
 }
 
-int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap) {
+int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap, int *unprintable) {
   Printer p;
+  if (unprintable != NULL)
+    *unprintable = 0;
   if (cap == 0)
     return 0;
   buf[0] = '\0';
@@ -4739,5 +4812,11 @@ int value_print(Machine *m, const char *const *names, uint32_t name_count, const
   p.names = names;
   p.name_count = name_count;
   print_value(&p, v, 0);
+  if (unprintable != NULL)
+    *unprintable = p.unprintable;
   return !p.full && !m->diag->set;
+}
+
+int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap) {
+  return value_print_kind(m, names, name_count, v, buf, cap, NULL);
 }

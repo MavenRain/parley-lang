@@ -1,0 +1,2 @@
+def seed := flagYes
+def via : Nat := flagIf seed 2 0

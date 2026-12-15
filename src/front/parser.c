@@ -552,9 +552,11 @@ static int parse_def(Parser *p, Decl *d) {
   d->name = take_name(p, "a definition name");
   if (d->name == NULL) return 0;
   p->def = d->name;
-  if (!expect(p, TOK_COLON, "':'")) return 0;
-  d->type = parse_term(p);
-  if (d->type == NULL || !expect(p, TOK_DEFINE, "':='")) return 0;
+  if (eat(p, TOK_COLON)) {
+    d->type = parse_term(p);
+    if (d->type == NULL) return 0;
+  }
+  if (!expect(p, TOK_DEFINE, "':='")) return 0;
   d->body = parse_term(p);
   return d->body != NULL;
 }

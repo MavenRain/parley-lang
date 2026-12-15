@@ -1,0 +1,6 @@
+-- The index has a fixed type. Unfold bound again when it changes.
+def bound : Nat := 4
+def slot : Fin 4 := 2
+def amount : Nat := finValue bound slot
+def slotLaw : Path (Prod Nat Flag)
+  (pair amount (natEq bound 4)) (pair 2 flagYes) := refl

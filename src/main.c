@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "front/check.h"
+#include "db/db.h"
 #include "front/front.h"
 #include "front/lower.h"
 #include "target.h"
@@ -44,7 +45,12 @@ static int usage(FILE *err) {
         "       langc eval PROG NAME [ARGS...]\n"
         "       langc ir PROG\n"
         "       langc abi PROG\n"
-        "       langc build PROG -o OUT [--runtime]\n", err);
+        "       langc build PROG -o OUT [--runtime]\n"
+        "       langc [--db PATH] add FILE | rename OLD NEW\n"
+        "       langc [--db PATH] type NAME | find SIGNATURE\n"
+        "       langc [--db PATH] refs NAME | callers NAME | dependents NAME\n"
+        "       langc [--db PATH] export SNAPSHOT | import SNAPSHOT\n"
+        "       langc why CODE\n", err);
   return 2;
 }
 
@@ -91,21 +97,6 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       return parse_build_options(argc, argv, opt, diag);
   }
   return 0;
-}
-
-static int read_source(Arena *arena, const char *path, char **out, size_t *len, Diag *diag) {
-  FILE *file = fopen(path, "rb");
-  if (file == NULL) return diag_fail(diag, "IO", NULL, "cannot open %s", path);
-  char *buf = arena_alloc(arena, SOURCE_MAX_BYTES + 1);
-  size_t count = buf == NULL ? 0 : fread(buf, 1, SOURCE_MAX_BYTES + 1, file);
-  int read_error = ferror(file);
-  fclose(file);
-  if (buf == NULL) return diag_fail(diag, "OOM", NULL, "no memory for %s", path);
-  if (read_error) return diag_fail(diag, "IO", NULL, "cannot read %s", path);
-  if (count > SOURCE_MAX_BYTES) return diag_fail(diag, "IO_SIZE", NULL, "%s is larger than %zu bytes", path, SOURCE_MAX_BYTES);
-  *out = buf;
-  *len = count;
-  return 1;
 }
 
 static int flush_stdout(Diag *diag) {
@@ -172,6 +163,8 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
 }
 
 int main(int argc, char **argv) {
+  int storage = db_command(argc, argv);
+  if (storage != -1) return storage;
   Diag diag;
   diag_init(&diag);
   Options opt;

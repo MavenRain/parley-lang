@@ -1,0 +1,3 @@
+def word : Type 0 := Nat
+def selected : word := 7
+def use : Nat := selected

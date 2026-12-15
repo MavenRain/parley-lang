@@ -1,0 +1,6 @@
+def seed := flagYes
+def via : Nat := flagIf seed 2 0
+def nextUp : Nat := natAdd via 1 fits
+def far : Nat := natSub nextUp 0
+def stepLaw : Path (Prod Nat Flag)
+  (pair (natSub far via) (natEq via 2)) (pair 1 flagYes) := refl

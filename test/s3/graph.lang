@@ -1,0 +1,7 @@
+-- Three edges below seed. Both observations must survive rehashing.
+def seed := 1
+def via : Nat := natSub seed 0
+def nextUp : Nat := natAdd via 1 fits
+def far : Nat := natSub nextUp 0
+def stepLaw : Path (Prod Nat Flag)
+  (pair (natSub far seed) (natLe seed via)) (pair 1 flagYes) := refl

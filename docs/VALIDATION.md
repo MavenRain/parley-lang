@@ -3,6 +3,57 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S3 on AArch64 Darwin
+
+`make check-db` runs inside `make check`. TinyCC builds the CLI,
+`test/dbtool.c` and a separate fault driver from `test/dbfail.c`.
+Clang checks each source. Only the fault driver defines
+`PARLEY_DB_TEST`. Each run creates a private directory under `build`.
+See [storage](STORAGE.md) for the format, trust boundary and pin.
+
+| Storage check | Observed |
+|---|---:|
+| S2 refusals through initial admission, with no schema left | 101 |
+| S2 modules checked, exported, reimported and compared | 68 |
+| Storage command invocations | 711 |
+| Expected refusals including the S2 cases | 239 |
+| Assertions | 22053 |
+| Failures | 0 |
+
+Counts overlap. The original scalar gate below still runs separately.
+No refused transaction may print a success result.
+
+- **Identity.** Check two independent SHA-384 vectors, binder and
+  display renames, constructor order, alias divergence and key reuse.
+  Preserve distinct live family types even for equal content keys.
+  Compare every column of all eight tables in both directions after
+  snapshot copies. A forced collision on the second key must roll
+  back the earlier insertion.
+- **Updates.** The graph in `test/s3/graph.lang` changes with one
+  check, zero dependent type checks and four rehashes. Compare live
+  names, keys, Core and type bytes with independent builds. Replay a
+  compound law, explicit path witnesses, arithmetic evidence, finite
+  bounds and loop allocations. Check a broken endpoint and a failed
+  memory bound. Require full repair on both declared and inferred
+  type changes.
+- **Queries.** Remove the batch source. Check direct, transitive and
+  outgoing edges, signature conversion and cell and cocell types.
+  Rename preserves caller keys and links. Refuse reserved or duplicate
+  names, including a clash with a pending dependent. Check specific
+  fix hints and on-demand explanations.
+- **Recovery.** Check version and open failures, corrupt bytes, missing
+  evidence, stale revisions, constraints and lock conflicts. Limit page
+  count to force a full database, fail a VFS sync, interrupt a statement
+  and exit a child after dirty pages reach disk. Compare the reopened
+  graph to the old snapshot. A second reader sees all old keys while
+  the writer sees all new keys. Interrupt import and export before
+  publication and preserve existing destinations. At an injected
+  five-slot limit, replace an existing binding and reject growth
+  beyond the limit for bindings and constructors.
+
+`make probe-db` is an optional measurement. It checks the writer's
+hashes before timing [checked graphs](../probe/CAPABILITY.md#checked-definitions-and-updates).
+
 ## S2 on AArch64 Darwin
 
 TinyCC builds the CLI and four C test programs. Clang checks the
