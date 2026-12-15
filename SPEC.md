@@ -3,8 +3,9 @@
 The [design](design/DESIGN.md) gives the
 requirements. [PLAN section 1](docs/PLAN.md#1-rulings) records the
 user's 16 answers and the pinned port source. The requirements below
-describe the intended language. S3 implements [checked storage](docs/STORAGE.md)
-alongside the [kernel and scalar target](docs/KERNEL.md) and S1 probes.
+describe the intended language. S4 adds [checked data](docs/DATA.md)
+alongside [checked storage](docs/STORAGE.md), the
+[kernel and scalar target](docs/KERNEL.md) and S1 probes.
 [CAPABILITY](probe/CAPABILITY.md) separates measurements
 from documented features and open checks.
 
@@ -175,8 +176,10 @@ See [B3 to B7 evidence](probe/CAPABILITY.md#consequences-for-b3-to-b7).
 ## 6. Core operations
 
 The following signatures use type parameters implicitly. `(A,B)` is a
-product. These names specify the planned interface. The kit parser
-accepts only its sample language.
+product. S4 implements the seven B1 to B5 data operations (`append`
+through `decode C`; see [DATA](docs/DATA.md)) in the parser, checker,
+evaluator and store; `done` through `entry` below specify the planned
+S5 to S8 task, dialog and entry interface.
 
 ```text
 append    : Text -> Text -> Text
@@ -467,10 +470,10 @@ remains. The implementation choices below still need verification.
 | ID | Issue | What closes it |
 |---|---|---|
 | O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) with computational paths, formation, erasure, refusals and an emitted-module scan. Recheck these obligations for each extension. |
-| O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Two vectors and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
+| O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Three vectors and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
 | O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates). The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs and bounds, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
 | O4 | Task paths with effects, tie order and resource accounting | S5 gives checked eliminators and negative examples. S6 compares both engines against the mock evaluator for all bounded orders including ties, simultaneous faults, cancellation and regrouping. Demonstrate isolation or refusal of interference. |
-| O5 | Event representation, stream scope, decode and ABI | S4 to S8 fix the codec and byte layout. Test split UTF-8, snapshots, empty output, missing counts, duplicate or late events, terminal errors and overflow. Demonstrate scoped consumption in a dialog, or revise the observation interface while retaining the stream. |
+| O5 | Event representation, stream scope, decode and ABI | S4 fixes checked Text, Usage, Event data, DecodeFault and the local cell codec ([DATA](docs/DATA.md)). S5 to S8 fix stream order, byte layout, split UTF-8 across adapter chunks, snapshot replacement, overflow, duplicate or late events, terminal errors and scoped consumption in a dialog. |
 | O6 | SDK capabilities and confinement | S7 verifies the three package versions on both runtimes, role and mode enforcement, buffering, retry control, loss of session and cancellation. Use offline fixtures for each fault. Require verified ACP policy, a configured Pi model and fresh approval for any later live attempts. |
 | O7 | Bounds on actual hosts | S5 to S9 fix `InputLimits` and `Entry` manifest validation and prove or reject P, W, handle, storage and stack bounds. Verify normalized costs, expiry supervision, preflight and identical JSON and launcher numbers. Include hidden provider work and a stalled child as negative tests. |
 | O8 | Survey gaps and minimality | S10 runs the four [mock ports](docs/CORPUS.md#ranked-s10-ports). Try grouping, deduplication, retry, incremental decoding and panels as bounded folds first. Check missing file and HTTP inputs at the entry boundary. Bring a minimal counterexample before proposing a new primitive. |
@@ -489,6 +492,6 @@ the work.
 | M2 | S8 guarded dialogs and MCP, S9 canonical agent tools and measurements, S10 ports and drafts. |
 | M3 | S11 discovery and gated funding work, S12 measurement. Continue safety and performance checks throughout. |
 
-**M0 in progress.** S1 supplies the specification, probes and corpus.
+**M0 complete at S4.** S1 supplies the specification, probes and corpus.
 S2 adds the kernel and bounded scalar target. S3 stores checked graphs.
-S4 adds core data next.
+S4 adds checked workflow data. S5 adds tasks next.

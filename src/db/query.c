@@ -130,13 +130,21 @@ int db_query(Store *s, const char *verb, const char *arg) {
   if (strcmp(verb, "type")) return query_edges(s, verb, n);
   const Value *type = binding_type(s, n);
   if (!type) return 0;
-  char *buf = db_alloc(s, 65536u);
+  size_t cap = 65536u;
+  char *buf = NULL;
   int unprintable = 0;
-  if (!buf) return 0;
-  if (!value_print_kind(&s->m, NULL, 0, type, buf, 65536u, &unprintable)) {
+  for (;;) {
+    buf = db_alloc(s, cap);
+    if (!buf) return 0;
+    s->m.fuel = EVAL_FUEL_STEPS;
+    unprintable = 0;
+    if (value_print_kind(&s->m, NULL, 0, type, buf, cap, &unprintable)) break;
     if (s->diag.set) return 0;
-    return unprintable ? db_error(s, "DB_ENCODING", "signature cannot be printed in surface syntax")
-                       : db_error(s, "DB_LIMIT", "signature exceeds printer limit");
+    if (unprintable)
+      return db_error(s, "DB_ENCODING", "signature cannot be printed in surface syntax");
+    if (cap >= (1u << 20))
+      return db_error(s, "DB_LIMIT", "signature exceeds printer limit");
+    cap <<= 1;
   }
   row(n->name, &n->key, buf);
   return 1;

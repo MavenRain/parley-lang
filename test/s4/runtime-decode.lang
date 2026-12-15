@@ -1,0 +1,3 @@
+cell Vote := accepts | declines
+def bad : Flag -> Nat := fun x =>
+  fold (fun _ => 1) (fun _ => 0) (decode Vote (flagIf x "[0]" "[]"))

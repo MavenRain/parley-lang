@@ -1,0 +1,54 @@
+-- A finite point cell, including a nested cell and a maximum Nat.
+cell Verdict := pass | retryLater
+cell Review := skip | detail (outcome : Verdict) (score : Nat) (published : Flag) (note : Text)
+def readReview : Text -> Result Review DecodeFault := fun s => decode Review s
+def decoderLaw : Path (Text -> Result Review DecodeFault) (decode Review) readReview := refl
+def good := readReview " [ 1, [0], 18446744073709551615, true, \"a\\u0000\\ud83d\\udeb2\" ]\n"
+def short := readReview "[0]"
+def complete : Path (Prod (Result Review DecodeFault) (Result Review DecodeFault))
+  (pair good short)
+  (pair (Ok Review DecodeFault (detail pass 18446744073709551615 flagYes "a\u0000🚲"))
+    (Ok Review DecodeFault skip)) := refl
+
+def errorCode : DecodeFault -> Nat := fun f => fold 1 2 3 4 f
+def verdictCode : Result Review DecodeFault -> Nat :=
+  fun r => fold (fun _ => 0) (fun f => errorCode f) r
+def code : Text -> Nat := fun s => verdictCode (readReview s)
+def unicodeError := readReview "[1,[0],0,true,\"\\uD800\"]"
+def trailing := readReview "[0]x"
+def missingField := readReview "[1,[0],7,true]"
+def failures : Path (Prod (Result Review DecodeFault) (Prod (Result Review DecodeFault) (Result Review DecodeFault)))
+  (pair unicodeError (pair trailing missingField))
+  (pair (Err Review DecodeFault InvalidText)
+    (pair (Err Review DecodeFault InvalidSyntax) (Err Review DecodeFault WrongShape))) := refl
+def syntaxLaw : Path (List Nat)
+  [code "", code "[]]", code "[0,]", code "[01]", code "[0][0]", code "[\"\\q\"]"]
+  [2,2,2,2,2,2] := refl
+def shapeLaw : Path (List Nat)
+  [code "[]", code "[2]", code "[0,0]", code "null", code "{}", code "[1,[2],0,true,\"x\"]",
+   code "[1,[0],18446744073709551616,false,\"x\"]", code "[1,[0],-1,true,\"x\"]",
+   code "[1,[0],1,0,\"x\"]", code "[1,[0],1,false,3]"]
+  [3,3,3,3,3,3,3,3,3,3] := refl
+def successCode : Nat := verdictCode good
+
+-- Exercise the size branch independently of the byte limit.
+def brackets := "[[[[[[[[[[[[[[[["
+def ends := "]]]]]]]]]]]]]]]]"
+def tooDeep := readReview (append (append brackets brackets) (append "0" (append ends ends)))
+def depthLaw : Path (Result Review DecodeFault) tooDeep (Err Review DecodeFault TooLarge) := refl
+
+cell Mark := mark (marker : Unit) (visible : Flag) (label : Text)
+def marked := decode Mark "[0,null,false,\"é\\t水\"]"
+def typedLaw : Path (Prod (Result Mark DecodeFault) (Result Mark DecodeFault))
+  (pair marked (decode Mark "[0,false,null,\"é\"]"))
+  (pair (Ok Mark DecodeFault (mark unit flagNo "é\t水")) (Err Mark DecodeFault WrongShape)) := refl
+def completeSyntax : Path (List Nat)
+  [code "{\"z\":[false,1.25e+2,null]}",code "{\"z\":1,}",code "1e-",code "[0.0]",
+   code "[0]\u0000",code "[0,\"\\uDC00\"]",code "\"\\uD800\\u0000\"",
+   code "\"\\ud800\\u12\"",code "\"\\ud800\\u12\" ",
+   code "[\"\\ud800\\u1\"]",code "[\"\\ud800\\u1\" ]",
+   code "\"\\ud800",code "\"\\udc00",code "\"\\ud800\\q\"",
+   code "\"\\udc00\" trailing",code "\"\\ud800\\n\"",
+   code (append brackets brackets),
+   code (append (append brackets brackets) (append ends ends))]
+  [3,2,2,3,2,1,1,2,2,2,2,2,2,2,2,1,2,3] := refl

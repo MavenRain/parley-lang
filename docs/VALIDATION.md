@@ -3,6 +3,60 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S4 on AArch64 Darwin
+
+S4 extends both `build/gate` and `make check-db` with B1 through B5
+and Event data tests, boundary checks, wire validation and storage
+replay while keeping all S1 probes, S2 scalar controls and S3 storage
+controls intact. See [checked data](DATA.md) for the rules and limits.
+
+| Check | Observed |
+|---|---:|
+| Examples and focused positive programs (S2 + S4) | 13 + 60 (52 + 8) |
+| Refusals (parse, check, S2, S4, runtime IR) | 9 + 19 + 71 + 49 + 2 |
+| Fixed evaluation vectors (prior + S4) | 86 (51 + 35) |
+| Invalid host requests refused | 17 |
+| Proof, layout and module controls | 116 |
+| Program modules validated and disassembled | 76 (68 + 8) |
+| Source and IR comparisons | 2238 |
+| Wasm comparisons with Node and Deno | 4476 |
+| Mismatches and traps in accepted programs | 0 |
+| Storage commands and expected refusals | 887 / 320 |
+| Storage assertions and failures | 26593 / 0 |
+| S4 refusals and round trips through storage | 49 / 8 |
+
+- **B1 to B5 and Event data.** Eight positive programs under `test/s4`
+  prove compound Path laws for UTF-8 text, limits and separate terminal
+  reservation, prompt/reply/usage counts (missing vs measured zero and
+  the S1 Codex sample), local cell decoding and DecodeFault values,
+  Result pure/map/bind and composed pipelines, Antigravity/Codex/Pi
+  with ReadOnly and WorkspaceWrite, all eight Fault arms with all five
+  Reason codes, and Event Delta/Snapshot/Tool with closed Kind and
+  Phase tags. Forty-nine refusal fixtures cover invalid syntax, UTF-8,
+  unproved bounds, limit ranges, invalid models, restricted and
+  in-block codecs, Result universe bounds, partial folds and residual
+  non-scalar lowering.
+- **Generated boundaries and ABI pinning.** `test/gate.c` tests 13
+  malformed UTF-8 byte sequences at both the source lexer and raw
+  decoder boundaries, exact 65536-byte literals, 65536 DEL-byte escaped
+  printing for Text, Snapshot and Reply, 32768 + 32768 vs overflow
+  append, 8192 vs 8193 decode bytes, 32 vs 33 JSON levels, 512 vs 513
+  JSON nodes (plus exact-boundary syntax errors and surrogate-escape
+  whitespace/newline invariance), `SIZE_MAX` and null input pointers,
+  128 vs 129 model bytes, and codec signature limits (32 vs 33 fields,
+  16 vs 17 levels, 256 vs 257 expanded work). Each S4 program's full
+  `abi` output is pinned to its single closed Nat observation.
+- **Storage, wire shapes and replay.** `test/dbtool.c` and
+  `test/dbfail.c` check an independent 38-byte framed NUL text SHA-384
+  vector, 19 crafted format 1 wire variants (`text_*`, `result_arity`,
+  `agent_arity`, `limits_arity`, `fold_field`, `elim_arity`,
+  `elim_zero`, `prog_ctor_arity`, `local_fam_arity`,
+  `local_ann_arity`), replay of changed text, limits,
+  model identifiers, append capacity, face-restricted `hcomp` system
+  branches, erased data premises in types, decode target aliases,
+  Result monad bindings, large `langc type` Text signatures, legacy
+  colliding name precedence and all six S4 `why` help codes.
+
 ## S3 on AArch64 Darwin
 
 `make check-db` runs inside `make check`. TinyCC builds the CLI,

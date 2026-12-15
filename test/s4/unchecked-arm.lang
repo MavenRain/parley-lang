@@ -1,0 +1,2 @@
+cell Unsafe := fine | hidden (function : Nat -> Nat)
+def bad := decode Unsafe "[0]"

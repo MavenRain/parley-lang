@@ -1,5 +1,6 @@
 /* The evaluator, conversion, quotation and printing. See front/core.h. */
 #include "front/core.h"
+#include "front/data.h"
 
 #include <string.h>
 
@@ -30,6 +31,8 @@ static const char *const OP_NAMES[] = {
   [OP_NONZERO] = "NonZero", [OP_NONZERO_OF] = "nonZero", [OP_NONZERO_VALUE] = "nonZeroValue",
   [OP_ADD_FITS] = "AddFits", [OP_MUL_FITS] = "MulFits", [OP_FITS] = "fits",
   [OP_ADD_FITS_OF] = "addFits", [OP_MUL_FITS_OF] = "mulFits", [OP_NAT_MUL] = "natMul",
+  [OP_TEXT] = "Text", [OP_APPEND] = "append", [OP_LENGTH] = "length",
+  [OP_COMPARE] = "compare", [OP_DECODE] = "decode",
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -54,6 +57,7 @@ static const unsigned char OP_ARITY[] = {
   [OP_NONZERO] = 1, [OP_NONZERO_OF] = 1, [OP_NONZERO_VALUE] = 1,
   [OP_ADD_FITS] = 2, [OP_MUL_FITS] = 2, [OP_FITS] = 0, [OP_ADD_FITS_OF] = 2,
   [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3,
+  [OP_TEXT] = 0, [OP_APPEND] = 2, [OP_LENGTH] = 1, [OP_COMPARE] = 2, [OP_DECODE] = 2,
 };
 
 int op_arity_ok(Op op, uint32_t argc) {
@@ -114,6 +118,12 @@ static Value *new_value(Machine *m, ValKind kind) {
   }
   v->kind = kind;
   v->tag = CLOS_CORE;
+  return v;
+}
+
+const Value *val_text(Machine *m, TextSpan text) {
+  Value *v = new_value(m, VAL_TEXT);
+  if (v) v->text = text;
   return v;
 }
 
@@ -654,6 +664,7 @@ static Scrut scrut_of(const Value *v) {
     return SCRUT_NEUTRAL;
   case VAL_OP:
     return v->op == OP_GLUE_ELEM ? SCRUT_NEUTRAL : SCRUT_VALUE;
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_UNIV:
   case VAL_LAM:
@@ -1679,7 +1690,7 @@ static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
   return UINT32_MAX;
 }
 
-static int arity_ok(const Machine *m, Op op, uint32_t inst, uint32_t n) {
+int op_instance_arity_ok(const Machine *m, Op op, uint32_t inst, uint32_t n) {
   if ((size_t)op >= sizeof OP_ARITY)
     return 0;
   if (op == OP_SYSTEM)
@@ -2107,6 +2118,7 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   int neutral = scrut_of(base) == SCRUT_NEUTRAL;
   switch (head->op) {
   case OP_NAT: /* A nullary base former has no path structure. */
+  case OP_TEXT:
   case OP_FLAG:
   case OP_UNIT:
     return base;
@@ -2203,6 +2215,10 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_FIN_ADD:
   case OP_FIN_NEG:
   case OP_FIN_VALUE:
+  case OP_APPEND:
+  case OP_LENGTH:
+  case OP_COMPARE:
+  case OP_DECODE:
   case OP_FIN_CASE:
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
@@ -2251,6 +2267,7 @@ static const Value *transp_inner(Machine *m, const Value *line, const Value *phi
     return kan_closure(m, VAL_LAM, CLOS_TRANSP_PI, 0, 3, line, face, base);
   case VAL_SIGMA: /* rule 6 */
     return transp_sigma(m, line, face, base);
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_LAM:
   case VAL_PLAM:
@@ -2458,6 +2475,9 @@ static int same_head_at(Machine *m, const Value *key, const Value *b, const Valu
     if (vr->kind == VAL_NAT) {
       if (x->kind != VAL_NAT || x->nat != vr->nat)
         return 0;
+    } else if (vr->kind == VAL_TEXT) {
+      if (x->kind != VAL_TEXT || text_order(x->text, vr->text))
+        return 0;
     } else if (x->kind != VAL_OP || x->op != vr->op || x->inst != vr->inst || x->argc != vr->argc) {
       return 0;
     }
@@ -2522,11 +2542,13 @@ static const Value *hcomp_data(Machine *m, const Value *ty, const Value *phi, co
   int match;
   /* Empty composition on a discrete scalar acts on a neutral base
      exactly as on any of its closed substitutions. There is no tube. */
-  if ((val_is(ty, OP_NAT) || val_is(ty, OP_FLAG)) && ival_is_end(phi, 0) && sys->argc == 0u)
+  if ((val_is(ty, OP_NAT) || val_is(ty, OP_FLAG) || val_is(ty, OP_TEXT)) &&
+      ival_is_end(phi, 0) && sys->argc == 0u)
     return base;
   if (hit_type(m, ty))
     return hcomp_formal(m, ty, phi, sys, base);
-  if (val_is(ty, OP_FAMILY) || scrut_of(base) == SCRUT_NEUTRAL || (base->kind != VAL_NAT && base->kind != VAL_OP))
+  if (val_is(ty, OP_FAMILY) || scrut_of(base) == SCRUT_NEUTRAL ||
+      (base->kind != VAL_NAT && base->kind != VAL_TEXT && base->kind != VAL_OP))
     return hcomp_stuck(m, ty, phi, sys, base);
   if (val_is(ty, OP_LIST) && val_is(base, OP_CONS) && base->argc == 2u)
     return hcomp_list(m, ty, phi, sys, base);
@@ -2651,6 +2673,7 @@ static const Value *hcomp_inner(Machine *m, const Value *ty, const Value *phi, c
     if (ty->nat == 0u)
       return hcomp_univ(m, face, sys, base);
     break;
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_LAM:
   case VAL_PLAM:
@@ -3017,6 +3040,7 @@ static const Value *val_isubst(Machine *m, const Value *v, uint32_t level, const
     r = ival_replace(m, v, level, s);
     break;
   case VAL_UNIV:
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_VAR:
     break;
@@ -3217,6 +3241,7 @@ const Value *val_face(Machine *m, const Value *v, const IConj *c) {
       r = ival_face(m, r, c->lits[i] >> 1u, (c->lits[i] & 1u) == 0u);
     break;
   case VAL_UNIV:
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_VAR:
     break;
@@ -3604,9 +3629,15 @@ static const Value *transp_glue(Machine *m, const Value *line, const Value *psi,
 }
 
 static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n) {
-  if (!arity_ok(m, op, inst, n))
+  if (!op_instance_arity_ok(m, op, inst, n))
     return internal(m, "an operation with the wrong number of arguments");
   switch (op) {
+  case OP_APPEND:
+  case OP_LENGTH:
+  case OP_COMPARE:
+  case OP_DECODE:
+    return data_reduce(m, op, a, n);
+  case OP_TEXT:
   case OP_NAT:
   case OP_FIN:
   case OP_FLAG:
@@ -3941,6 +3972,8 @@ static const Value *eval_inner(Machine *m, const Env *env, const Core *c) {
     return def_value(m, c->index);
   case CORE_NAT:
     return val_nat(m, c->nat);
+  case CORE_TEXT:
+    return val_text(m, c->text);
   case CORE_UNIV:
     return val_univ(m, c->nat);
   case CORE_LAM:
@@ -4137,6 +4170,8 @@ static int conv_loop(Machine *m, uint32_t level, const Value *a, const Value *b)
     if (a->kind != b->kind)
       return 0;
     switch (a->kind) {
+    case VAL_TEXT:
+      return text_order(a->text, b->text) == 0;
     case VAL_NAT:
     case VAL_UNIV:
     case VAL_VAR:
@@ -4375,6 +4410,11 @@ static const Core *quote_op(Machine *m, uint32_t level, const Value *v) {
 
 static const Core *quote_inner(Machine *m, uint32_t level, const Value *v) {
   switch (v->kind) {
+  case VAL_TEXT: {
+    Core *c = new_core(m, CORE_TEXT);
+    if (c) c->text = v->text;
+    return c;
+  }
   case VAL_NAT:
     return core_leaf(m, CORE_NAT, v->nat);
   case VAL_UNIV:
@@ -4416,12 +4456,14 @@ const Core *quote_value(Machine *m, uint32_t level, const Value *v) {
 
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field) {
   if (op == OP_FAMILY)
-    return inst < m->family_count ? m->families[inst].name : "?";
+    return inst < m->family_count && m->families[inst].name != NULL ? m->families[inst].name : "?";
   if (op == OP_CTOR)
-    return inst < m->ctor_count ? m->ctors[inst].name : "?";
+    return inst < m->ctor_count && m->ctors[inst].name != NULL ? m->ctors[inst].name : "?";
   if (op == OP_PROJ)
-    return inst < m->ctor_count && field < m->ctors[inst].field_count ? m->ctors[inst].fields[field].name : "?";
-  return (size_t)op < sizeof OP_NAMES / sizeof OP_NAMES[0] ? OP_NAMES[op] : "?";
+    return inst < m->ctor_count && field < m->ctors[inst].field_count &&
+           m->ctors[inst].fields != NULL && m->ctors[inst].fields[field].name != NULL
+           ? m->ctors[inst].fields[field].name : "?";
+  return (size_t)op < sizeof OP_NAMES / sizeof OP_NAMES[0] && OP_NAMES[op] != NULL ? OP_NAMES[op] : "?";
 }
 
 /* The printer keeps len + 4 <= cap, so "..." always fits. */
@@ -4451,6 +4493,34 @@ static void put(Printer *p, const char *s) {
   memcpy(p->buf + p->len, "...", 4u);
   p->len += 3u;
   p->full = 1;
+}
+
+static void print_text(Printer *p, TextSpan text) {
+  put(p, "\"");
+  for (size_t i = 0; i < text.len && !p->full;) {
+    unsigned char ch = (unsigned char)text.data[i];
+    char buf[7];
+    if (ch == '"') put(p, "\\\"");
+    else if (ch == '\\') put(p, "\\\\");
+    else if (ch == '\n') put(p, "\\n");
+    else if (ch == '\r') put(p, "\\r");
+    else if (ch == '\t') put(p, "\\t");
+    else if (ch < 32 || ch == 127) {
+      snprintf(buf, sizeof buf, "\\u%04x", (unsigned)ch);
+      put(p, buf);
+    } else {
+      /* A printer limit must not split a scalar in a diagnostic. */
+      size_t n = 1;
+      while (n < 4 && i + n < text.len && ((unsigned char)text.data[i + n] & 0xc0u) == 0x80u) ++n;
+      memcpy(buf, text.data + i, n);
+      buf[n] = 0;
+      put(p, buf);
+      i += n;
+      continue;
+    }
+    ++i;
+  }
+  put(p, "\"");
 }
 
 static void print_op_name(Printer *p, const Value *v) {
@@ -4572,6 +4642,7 @@ static void print_binder(Printer *p, const Value *v) {
     print_value(p, v->dom, 0);
     put(p, ") ");
     break;
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_UNIV:
   case VAL_OP:
@@ -4694,6 +4765,9 @@ static void print_other(Printer *p, const Value *v, int atom) {
     return;
   }
   switch (v->kind) {
+  case VAL_TEXT:
+    print_text(p, v->text);
+    return;
   case VAL_NAT:
     snprintf(num, sizeof num, "%llu", (unsigned long long)v->nat);
     put(p, num);
@@ -4742,6 +4816,7 @@ static void print_other(Printer *p, const Value *v, int atom) {
     put(p, " @ ");
     print_value(p, v->arg, 1);
     break;
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_VAR:
   case VAL_OP:

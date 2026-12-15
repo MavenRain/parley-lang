@@ -1,0 +1,2 @@
+def wrong : Nat -> Result Nat Fault := fun n => Ok Nat Fault n
+def bad : Result Nat Fault := bind (Err Nat DecodeFault InvalidText) wrong

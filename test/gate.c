@@ -16,6 +16,7 @@
 
 #include "ir.h"
 #include "front/check.h"
+#include "front/data.h"
 #include "front/front.h"
 
 #ifndef LANGC
@@ -599,7 +600,7 @@ static void suites(void) {
     module(file);
     ++examples;
   }
-  const char *dirs[] = {"test/parse", "test/check", "test/s2"};
+  const char *dirs[] = {"test/parse", "test/check", "test/s2", "test/s4"};
   for (size_t k = 0; k < sizeof dirs / sizeof *dirs; k++) {
     unsigned char covered[MAX_FILES] = {0};
     int got, deep_covered = 0;
@@ -627,7 +628,7 @@ static void suites(void) {
       must(j < n && !covered[j], "missing or duplicate fixture");
       covered[j] = 1;
       if (!strcmp(code, "ok")) {
-        must(k == 2, "unexpected positive case");
+        must(k == 2 || k == 3, "unexpected positive case");
         module(file);
         ++focused;
       } else negative(file, code);
@@ -667,6 +668,187 @@ static void roundtrip(const char *prelude, const char *type, const char *term,
   fprintf(f, "def value : %s := %s\ndef answer : Nat := %s\n", type, out, call);
   close_file(f);
   if (!OK(LANGC, "eval", source, "answer") || strcmp(out, answer)) failure(call);
+}
+
+/* Make real byte boundaries without committing very large or invalid files. */
+static void padded(const char *head, int byte, size_t n, const char *tail) {
+  FILE *f = open_file(source, "wb");
+  fputs(head, f);
+  for (size_t i = 0; i < n; ++i) fputc(byte, f);
+  fputs(tail, f);
+  close_file(f);
+}
+
+/* Invalid bytes cannot appear in a checked Text. Exercise the raw
+   decoder boundary too, including lengths that must not be read. */
+static void decode_error(const Value *target, const char *p, size_t len, const char *want) {
+  const Value *r = decode_cell(&machine, target, (TextSpan){p, len});
+  if (diag.set || !val_is(r, OP_CTOR) || r->inst >= machine.ctor_count ||
+      strcmp(machine.ctors[r->inst].name, "Err") || r->argc != 3 ||
+      r->args[0] != target || !val_is(r->args[2], OP_CTOR) ||
+      r->args[2]->inst >= machine.ctor_count ||
+      strcmp(machine.ctors[r->args[2]->inst].name, want))
+    failure(want);
+}
+
+/* Only the signature changes between each pair of cases. [] reaches
+   the decoder as a shape error at the limit, never above it. */
+static void codec_limit(FILE *f, unsigned over) {
+  fputs("def fromWire := decode Target \"[]\"\n", f);
+  close_file(f);
+  if (over) refuse(RUN(LANGC, "check", source), 1, "REFUSE_CODEC", "fromWire");
+  else if (!OK(LANGC, "eval", source, "fromWire") ||
+           strcmp(out, "Err Target DecodeFault WrongShape\n")) failure("codec signature boundary");
+}
+
+static void codec_boundaries(void) {
+  for (unsigned over = 0; over <= 1; ++over) {
+    current = "fields per constructor";
+    FILE *f = open_file(source, "w");
+    fputs("cell Target := packFields", f);
+    for (unsigned i = 0; i < 32 + over; ++i) fprintf(f, " (f%u : Nat)", i);
+    fputc('\n', f);
+    codec_limit(f, over);
+    current = "nested cell depth";
+    f = open_file(source, "w");
+    fputs("cell Layer0 := leaf0\n", f);
+    for (unsigned i = 1; i < 15 + over; ++i)
+      fprintf(f, "cell Layer%u := wrap%u (child%u : Layer%u)\n", i, i, i, i - 1);
+    fprintf(f, "cell Target := wrapAll (root : Layer%u)\n", 14 + over);
+    codec_limit(f, over);
+    current = "expanded codec work";
+    f = open_file(source, "w");
+    fputs("cell Row0 := base0\n", f);
+    /* W(0) = 1, W(i+1) = 3 + 2*W(i). W(6) = 253. */
+    for (unsigned i = 1; i <= 6; ++i)
+      fprintf(f, "cell Row%u := row%u (l%u : Row%u) (r%u : Row%u)\n", i, i, i, i-1, i, i-1);
+    fprintf(f, "cell Target := rowAll (root : Row6) (other : Nat)%s\n",
+            over ? " (extra : Unit)" : "");
+    codec_limit(f, over);
+  }
+}
+
+static void data_boundaries(void) {
+  static const char *const broken[] = {
+    "\x80", "\xc0\x80", "\xc1\xbf", "\xc2", "\xe0\x80\x80", "\xed\xa0\x80",
+    "\xe2\x82", "\xe2\x7f\xa1", "\xf0\x80\x80\x80", "\xf4\x90\x80\x80",
+    "\xf5\x80\x80\x80", "\xf0\x9f\x9a", "\xff"
+  };
+  current = "S4 byte boundaries";
+  must(prepare("test/s4/text.lang", 1), "prepare checked decoder");
+  const Value *target = data_type(&machine, "Ordering");
+  must(codec_accepts(&machine, target), "checked Ordering codec");
+  decode_error(target, NULL, SIZE_MAX, "TooLarge");
+  decode_error(target, NULL, 5, "InvalidText");
+  decode_error(target, NULL, 0, "InvalidSyntax");
+  decode_error(target, "[0]\0", 4, "InvalidSyntax");
+  for (size_t i = 0; i < sizeof broken / sizeof *broken; ++i) {
+    decode_error(target, broken[i], strlen(broken[i]), "InvalidText");
+    FILE *f = open_file(source, "wb");
+    fprintf(f, "def bad := \"%s\"\n", broken[i]);
+    close_file(f);
+    refuse(RUN(LANGC, "check", source), 1, "LEX_UTF8", NULL);
+  }
+  for (unsigned i = 0; i < 2; ++i) {
+    const char *want = i ? "TooLarge" : "WrongShape";
+    char buf[1100];
+    size_t depth = 31 + i;
+    memset(buf, '[', depth);
+    buf[depth] = '0';
+    memset(buf + depth + 1, ']', depth);
+    decode_error(target, buf, depth * 2 + 1, want);
+    size_t n = 511 + i;
+    for (size_t j = 0; j < n; ++j) {
+      buf[2*j] = j ? ',' : '[';
+      buf[2*j+1] = '0';
+    }
+    buf[2*n] = ']';
+    decode_error(target, buf, 2*n + 1, want);
+  }
+  /* Exact depth 32 and 512 nodes must still report syntax errors before TooLarge. */
+  {
+    char buf[1100];
+    memset(buf, '[', 32);
+    decode_error(target, buf, 32, "InvalidSyntax");
+    for (size_t j = 0; j < 511; ++j) {
+      buf[2*j] = j ? ',' : '[';
+      buf[2*j+1] = '0';
+    }
+    buf[1022] = ',';
+    buf[1023] = ']';
+    decode_error(target, buf, 1024, "InvalidSyntax");
+  }
+  arena_release(&arena);
+  save("def bad := \"unclosed");
+  refuse(RUN(LANGC, "check", source), 1, "LEX_TEXT", NULL);
+  save("def bad := \"a\nb\"");
+  refuse(RUN(LANGC, "check", source), 1, "LEX_TEXT", NULL);
+  save("def bad := \"\\ud800\\u12\"");
+  refuse(RUN(LANGC, "check", source), 1, "LEX_TEXT", NULL);
+  save("def bad := \"\\ud800\\u12\"\n");
+  refuse(RUN(LANGC, "check", source), 1, "LEX_TEXT", NULL);
+  save("def bad := \"\\ud800");
+  refuse(RUN(LANGC, "check", source), 1, "LEX_TEXT", NULL);
+  save("def bad := \"\\udc00");
+  refuse(RUN(LANGC, "check", source), 1, "LEX_TEXT", NULL);
+  roundtrip("", "Text", "\"\\u0000\\u007f\\u0080\\u07ff\\u0800\\ud7ff\\ue000\\uffff"
+            "\\ud800\\udc00\\udbff\\udfff\"", "byteCount (length value)", "26\n");
+  padded("def s := \"", 'a', 65536, "\"\ndef size : Nat := byteCount (length s)\n");
+  if (!OK(LANGC, "eval", source, "size") || strcmp(out, "65536\n")) failure("exact literal cap");
+  if (!OK(LANGC, "eval", source, "s") || out[0] != '"' || strspn(out + 1, "a") != 65536 ||
+      strcmp(out + 65537, "\"\n")) failure("print the entire maximum literal");
+  padded("def controls := \"", 127, 65536,
+         "\"\ndef fullSnapshot := Snapshot controls\n"
+         "def fullReply := reply controls (counts none none none none none)\n");
+  const char *const outputs[] = {"controls", "fullSnapshot", "fullReply"};
+  const char *const prefixes[] = {"\"", "Snapshot \"", "reply \""};
+  const char *const suffixes[] = {"\"\n", "\"\n", "\" (counts none none none none none)\n"};
+  for (unsigned i = 0; i < 3; ++i) {
+    if (!OK(LANGC, "eval", source, outputs[i])) continue;
+    size_t plen = strlen(prefixes[i]);
+    if (strncmp(out, prefixes[i], plen)) {
+      failure("maximum escaped text");
+      continue;
+    }
+    const char *p = out + plen;
+    unsigned n = 0;
+    while (n < 65536 && !strncmp(p, "\\u007f", 6)) { ++n; p += 6; }
+    if (n != 65536 || strcmp(p, suffixes[i]))
+      failure("maximum escaped text");
+  }
+  padded("def bad := \"", 'a', 65535, "\xc3\xa9\"\n");
+  refuse(RUN(LANGC, "check", source), 1, "TEXT_BOUND", NULL);
+  padded("def half := \"", 'b', 32768, "\"\ndef full := append half half\n"
+         "def size : Nat := byteCount (length full)\n");
+  if (!OK(LANGC, "eval", source, "size") || strcmp(out, "65536\n")) failure("exact append cap");
+  FILE *f = open_file(source, "a");
+  fputs("def bad := append full \"x\"\n", f);
+  close_file(f);
+  refuse(RUN(LANGC, "check", source), 1, "TEXT_BOUND", "bad");
+  for (size_t i = 0; i < 2u; ++i) {
+    padded("cell Choice := yes | no\ndef data := decode Choice \"[0]", ' ', 8189u + i, "\"\n");
+    const char *expected_value = i ? "Err Choice DecodeFault TooLarge\n" : "Ok Choice DecodeFault yes\n";
+    if (!OK(LANGC, "eval", source, "data") || strcmp(out, expected_value)) failure("decode byte cap");
+    padded("def a := Pi \"", 'p', 128 + i, "\" ReadOnly\n");
+    if (i) refuse(RUN(LANGC, "check", source), 1, "AGENT_MODEL", "a");
+    else if (!OK(LANGC, "check", source)) failure("exact model cap");
+  }
+  /* Pin the entire ABI for each file, including absence of data exports. */
+  static const struct { const char *file, *abi; } exports[] = {
+    {"test/s4/text.lang", "observedBytes nat\n"},
+    {"test/s4/limits.lang", "perTurn nat\n"},
+    {"test/s4/reply.lang", "asNumber nat\n"},
+    {"test/s4/decode.lang", "successCode nat\n"},
+    {"test/s4/result.lang", "answer nat\n"},
+    {"test/s4/agent.lang", "primary nat\n"},
+    {"test/s4/fault.lang", "lastFault nat\n"},
+    {"test/s4/event.lang", "unknownPhaseCode nat\n"}
+  };
+  for (size_t i = 0; i < sizeof exports / sizeof *exports; ++i)
+    if (!OK(LANGC, "abi", exports[i].file) || strcmp(out, exports[i].abi))
+      failure(exports[i].file);
+  refuse(RUN(LANGC, "eval", "test/s4/text.lang", "joined", "1"), 2, "EVAL_ARGS", "joined");
+  printf("S4 byte, decoder, model and ABI boundary checks finished\n");
 }
 
 static void review(void) {
@@ -763,6 +945,9 @@ int main(void) {
   suites();
   vectors("test/eval/expect.txt", "examples/");
   vectors("test/ir/expect.txt", "");
+  vectors("test/s4/eval.txt", "test/s4/");
+  data_boundaries();
+  codec_boundaries();
   review();
   style(".");
   current = "gate";

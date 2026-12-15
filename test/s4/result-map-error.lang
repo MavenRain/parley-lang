@@ -1,0 +1,1 @@
+def bad : Result Nat Fault := map (fun n => n) (Err Nat DecodeFault InvalidText)

@@ -1,0 +1,1 @@
+def bad : Result Nat DecodeFault := bind (pure Nat) (fun (A : Type 0) => pure 1)

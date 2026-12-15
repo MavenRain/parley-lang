@@ -654,6 +654,7 @@ static int lower_ctor(Low *l, Buf *b, const Value *v, Operand *out) {
    function. */
 static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->op) {
+  case OP_TEXT:
   case OP_NAT:
   case OP_FLAG:
   case OP_UNIT:
@@ -706,6 +707,10 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FIN_NEG:
   case OP_FIN_CASE:
   case OP_FIN_VALUE:
+  case OP_APPEND:
+  case OP_LENGTH:
+  case OP_COMPARE:
+  case OP_DECODE:
   case OP_NAT_DIV:
   case OP_NAT_MOD:
   case OP_ADD_FITS_OF:
@@ -1276,6 +1281,12 @@ static int fin_case(Low *l, Buf *b, const Value *v, Operand *out) {
 /* An eliminator on a variable. */
 static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->op) {
+  case OP_TEXT:
+  case OP_APPEND:
+  case OP_LENGTH:
+  case OP_COMPARE:
+  case OP_DECODE:
+    return residual(l);
   case OP_NAT:
   case OP_FLAG:
   case OP_UNIT:
@@ -1377,6 +1388,7 @@ static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->kind) {
   case VAL_NAT:
     return give(l, out, v->nat, 0);
+  case VAL_TEXT:
   case VAL_IVAL:
   case VAL_PAPP:
     return residual(l);

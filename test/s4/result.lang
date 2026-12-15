@@ -1,0 +1,31 @@
+cell Check := okCheck | rejectCheck
+def accept : Result Check DecodeFault := pure okCheck
+def failure := decode Check "[3]"
+def tag : Check -> Nat := fun c => fold 1 2 c
+def decide : Check -> Result Nat DecodeFault :=
+  fun c => fold (Ok Nat DecodeFault 3) (Err Nat DecodeFault InvalidSyntax) c
+
+def mapped : Result Nat DecodeFault := map tag accept
+def chained : Result Nat DecodeFault := bind accept decide
+def successful : Path (Prod (Result Nat DecodeFault) (Result Nat DecodeFault))
+  (pair mapped chained)
+  (pair (Ok Nat DecodeFault 1) (Ok Nat DecodeFault 3)) := refl
+def kept : (e : DecodeFault) ->
+  Path (Prod (Result Nat DecodeFault) (Result Nat DecodeFault))
+    (pair (map tag (Err Check DecodeFault e)) (bind (Err Check DecodeFault e) decide))
+    (pair (Err Nat DecodeFault e) (Err Nat DecodeFault e)) := fun e => refl
+def preserved : Result Nat DecodeFault := bind failure decide
+def decodeLaw : Path (Prod (Result Nat DecodeFault) (Result Nat DecodeFault))
+  (pair preserved (bind (decode Check "[1]") decide))
+  (pair (Err Nat DecodeFault WrongShape) (Err Nat DecodeFault InvalidSyntax)) := refl
+def piped : Result Nat DecodeFault :=
+  bind (map (fun (c : Ordering) => fold 0 1 2 c) (decode Ordering "[1]")) (fun (n : Nat) => pure n)
+def nestedMap : Result Nat DecodeFault :=
+  map (fun (x : Nat) => capAdd x 1) (map (fun (c : Check) => tag c) (pure okCheck))
+def composedLaw : Path (Prod (Result Nat DecodeFault) (Result Nat DecodeFault))
+  (pair piped nestedMap)
+  (pair (Ok Nat DecodeFault 1) (Ok Nat DecodeFault 2)) := refl
+def leftIdLaw : (x : Nat) ->
+  Path (Result Nat DecodeFault) (bind (pure x) (fun (n : Nat) => pure n)) (pure x) :=
+  fun x => refl
+def answer : Nat := fold (fun n => n) (fun _ => 0) chained

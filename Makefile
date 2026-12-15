@@ -4,6 +4,7 @@ CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
 FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/entry.c src/front/lower.c
+FRONT += src/front/text.c src/front/data.c src/front/decode.c
 TARGET = src/verify.c src/interpret.c src/wasm.c src/scan.c
 SAFETY_TOOL = test/safetytool.c src/front/base.c $(TARGET)
 DB = src/db/db.c src/db/tree.c src/db/graph.c src/db/replay.c src/db/store.c \

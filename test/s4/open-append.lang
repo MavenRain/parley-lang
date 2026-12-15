@@ -1,0 +1,1 @@
+def bad : Text -> Text := fun s => append s "x"

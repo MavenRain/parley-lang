@@ -1,0 +1,1 @@
+def bad : Nat -> Limits := fun n => limits (millis n) (bytes 0) (bytes 0) 0 (millis 0)

@@ -1,0 +1,16 @@
+def acp := Antigravity "gemini.3" ReadOnly
+def codex := Codex "gpt-5.4-mini" WorkspaceWrite
+def piAgent := Pi "local_2" ReadOnly
+def provider : Agent -> Nat := fun a =>
+  fold (fun _ _ => 1) (fun _ _ => 2) (fun _ _ => 3) a
+def mode : Permission -> Nat := fun p => fold 0 1 p
+def describe : Agent -> Prod Nat (Prod Text Nat) :=
+  fun a => pair (provider a) (pair (model a) (mode (permission a)))
+def providers : Path (List (Prod Nat (Prod Text Nat)))
+  [describe acp, describe (Antigravity "a" WorkspaceWrite),
+   describe (Codex "b" ReadOnly), describe codex,
+   describe piAgent, describe (Pi "c" WorkspaceWrite)]
+  [pair 1 (pair "gemini.3" 0), pair 1 (pair "a" 1),
+   pair 2 (pair "b" 0), pair 2 (pair "gpt-5.4-mini" 1),
+   pair 3 (pair "local_2" 0), pair 3 (pair "c" 1)] := refl
+def primary : Nat := provider codex

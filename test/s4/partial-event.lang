@@ -1,0 +1,1 @@
+def bad : Event -> Nat := fun e => fold (fun _ => 1) (fun _ => 2) e

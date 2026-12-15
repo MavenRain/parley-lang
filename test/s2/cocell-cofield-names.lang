@@ -1,7 +1,7 @@
-cocell Agent (A : Type 0) :=
-  start (view : A) (walk : Agent A) (pos : Agent A) (here : Agent A)
+cocell Walker (A : Type 0) :=
+  start (view : A) (walk : Walker A) (pos : Walker A) (here : Walker A)
 
-def a0 : Agent Nat :=
+def a0 : Walker Nat :=
   start Nat Unit (fun (_ : Unit) => 0) (fun (_ : Unit) => unit) (fun (_ : Unit) => unit) (fun (_ : Unit) => unit) unit
 
 def checkAgent : Path Nat (view Nat (walk Nat (pos Nat (here Nat a0)))) 0 := refl

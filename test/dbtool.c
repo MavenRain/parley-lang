@@ -17,7 +17,7 @@
 
 static char dir[] = "build/s3.XXXXXX";
 static char db[256], src[256], copy[256], other[256], out[256], err[256];
-static char result[65536], fault[65536];
+static char result[1048576], fault[65536];
 static int assertions, runs, refusals;
 static unsigned modules;
 static const char *current = "storage";
@@ -41,10 +41,10 @@ static void write_file(const char *file, const char *text) {
   require(f && fputs(text, f) >= 0 && !fclose(f), "fixture write");
 }
 
-static void read_file(const char *file, char *text) {
+static void read_file(const char *file, char *text, size_t cap) {
   FILE *f = fopen(file, "rb");
   require(f != NULL, "open output");
-  size_t n = fread(text, 1, sizeof result - 1u, f);
+  size_t n = fread(text, 1, cap - 1u, f);
   require(!ferror(f) && feof(f) && !fclose(f), "capture whole output");
   text[n] = 0;
 }
@@ -76,8 +76,8 @@ static void run(const char *mode, const char *path, const char *cmd, const char 
   }
   do { done = waitpid(pid, &status, 0); } while (done < 0 && errno == EINTR);
   require(done == pid, "wait for driver");
-  read_file(out, result);
-  read_file(err, fault);
+  read_file(out, result, sizeof result);
+  read_file(err, fault, sizeof fault);
   if (mode && !strcmp(mode, "crash")) {
     require(WIFEXITED(status) && WEXITSTATUS(status) == 86, "interrupted after a dirty write");
     return;
@@ -634,7 +634,7 @@ static void faults(void) {
   fresh();
   write_file(db, "not a sqlite file, it must be preserved");
   add("test/s3/graph.lang", "DB_CORRUPT");
-  read_file(db, result);
+  read_file(db, result, sizeof result);
   require(!strcmp(result, "not a sqlite file, it must be preserved"), "damaged file overwritten");
   fresh();
 }
@@ -1082,8 +1082,8 @@ static void review_regressions(void) {
   current = "cocell-type";
   add("test/s2/cocell-cofield-names.lang", NULL);
   query("type", "a0");
-  contains(result, "\"type\":\"Agent Nat\"");
-  run(NULL, db, "rename", "Agent", "Worker", NULL);
+  contains(result, "\"type\":\"Walker Nat\"");
+  run(NULL, db, "rename", "Walker", "Worker", NULL);
   query("type", "a0");
   contains(result, "\"type\":\"Worker Nat\"");
   fresh();
@@ -1205,6 +1205,282 @@ static void review_regressions(void) {
   current = "storage";
 }
 
+static void data_programs(void) {
+  char file[256], name[128], code[80];
+  unsigned old_modules = modules;
+  int before = refusals, got;
+  FILE *f = fopen("test/s4/expect.txt", "rb");
+  require(f != NULL, "S4 manifest");
+  while ((got = fscanf(f, "%127s %79s", name, code)) == 2) {
+    snprintf(file, sizeof file, "test/s4/%s", name);
+    if (!strcmp(code, "ok")) round_trip(file);
+    else rejected(file, code);
+  }
+  require(got == EOF && !ferror(f) && feof(f) && !fclose(f), "read S4 manifest");
+  require(modules - old_modules >= 8 && refusals - before >= 49, "S4 coverage");
+  printf("S4 initial admissions refused: %d, round trips: %u\n", refusals - before, modules - old_modules);
+  require(!fflush(stdout), "flush S4 counts before fork");
+}
+
+/* Path normalizes the type of its endpoints. An ignored argument can
+   disappear along with the only Core node that checked its premise. */
+static void erased_data(void) {
+  current = "limits erased from a law type";
+  batch("def duration := 2\n"
+        "def ignore : Limits -> Nat := fun _ => 3\n"
+        "def law : Path (Fin (ignore (limits (millis duration) (bytes 1) (bytes 1) 0 (millis 0)))) 0 0 := refl\n", NULL);
+  query("refs", "law");
+  contains(result, "\"duration\"");
+  save();
+  batch("def duration := 0\n", "DB_CONVERSION");
+  contains(fault, "law");
+  compare(db, copy);
+  batch("def duration := 0\ndef ignore : Limits -> Nat := fun _ => 3\n"
+        "def law : Path (Fin (ignore (limits (millis duration) (bytes 1) (bytes 1) 0 (millis 0)))) 0 0 := refl\n",
+        "LIMIT_RANGE");
+  compare(db, copy);
+  fresh();
+  current = "model erased from a law type";
+  batch("def modelName := \"local\"\n"
+        "def ignore : Agent -> Nat := fun _ => 3\n"
+        "def law : Path (Fin (ignore (Pi modelName ReadOnly))) 0 0 := refl\n", NULL);
+  save();
+  batch("def modelName := \"--flag\"\n", "DB_CONVERSION");
+  compare(db, copy);
+  batch("def modelName := \"local2\"\n"
+        "def law : Path (Fin (ignore (Pi modelName ReadOnly))) 0 0 := refl\n", NULL);
+  rebuilt("def modelName := \"local2\"\ndef ignore : Agent -> Nat := fun _ => 3\n"
+          "def law : Path (Fin (ignore (Pi modelName ReadOnly))) 0 0 := refl\n");
+  fresh();
+  current = "append erased under a binder";
+  batch("def prefix := \"\"\ndef ignore : Text -> Nat := fun _ => 1\n"
+        "def law : (s : Text) -> Path (Fin (ignore (append prefix s))) 0 0 := fun s => refl\n", NULL);
+  save();
+  batch("def prefix := \"x\"\n", "DB_CONVERSION");
+  compare(db, copy);
+  fresh();
+}
+
+static void data_replay(void) {
+  current = "data wire shapes";
+  const char *variants[] = {
+    "text_valid", "text_utf8", "text_length", "text_short", "text_large",
+    "text_arity", "text_inst", "text_field", "agent_arity", "limits_arity",
+    "text_proj", "text_agent_proj", "result_arity", "fold_field",
+    "elim_arity", "elim_zero", "prog_ctor_arity", "local_fam_arity",
+    "local_ann_arity"
+  };
+  for (size_t i = 0; i < sizeof variants / sizeof *variants; ++i) {
+    current = variants[i];
+    run_craft(current, other);
+    run(NULL, other, "type", "Bad", NULL, i ? "DB_CORRUPT" : NULL);
+    if (!i) contains(result, "a67d2e7eb156e5551616c75e457861b4f6be42e93cd1609c");
+    require(!unlink(other), "remove data fixture");
+  }
+  current = "text and decoder evidence";
+  batch("def a := \"a\\u0000b\"\ndef b := \"a\\u0000c\"\n"
+        "def alias := \"\\u0061\\u0000b\"\n", NULL);
+  expect("SELECT count(DISTINCT key) FROM name", 2);
+  expect("SELECT count(*) FROM name WHERE key=(SELECT key FROM name WHERE name='a')", 2);
+  /* Independent SHA-384 of 38 framed bytes. NUL is part of the payload. */
+  expect("SELECT count(*) FROM name JOIN def USING(key) WHERE name='a'"
+         " AND hex(core)='0101010000000A40000000130361006200'"
+         " AND hex(type)='01010A40000000'"
+         " AND hex(key)='A67D2E7EB156E5551616C75E457861B4F6BE42E93CD1609C"
+         "9B0D64623E4BBA4AA7600A83C31E595FAB3C3443ED197954'", 1);
+  fresh();
+  batch("def raw := \"[0]\"\ncell Choice := yes | no\n"
+        "def choice := decode Choice raw\n"
+        "def law : Path (Result Choice DecodeFault) choice (Ok Choice DecodeFault yes) := refl\n", NULL);
+  query("refs", "choice");
+  contains(result, "\"Choice\"");
+  contains(result, "\"raw\"");
+  query("type", "choice");
+  contains(result, "Result Choice DecodeFault");
+  save();
+  batch("def raw := \"[1]\"\n", "PATH_END");
+  contains(fault, "law");
+  compare(db, copy);
+  batch("def raw := \" [0] \"\n", NULL);
+  contains(result, "\"checked\":1");
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"laws\":1");
+  rebuilt("def raw := \" [0] \"\ncell Choice := yes | no\n"
+          "def choice := decode Choice raw\n"
+          "def law : Path (Result Choice DecodeFault) choice (Ok Choice DecodeFault yes) := refl\n");
+  run(NULL, db, "rename", "Choice", "Decision", NULL);
+  query("type", "choice");
+  contains(result, "Result Decision DecodeFault");
+  save();
+  batch("cell Decision := yes | no | uncertain\n", "DB_REPAIR");
+  compare(db, copy);
+  fresh();
+  current = "text and limits in types";
+  batch("def keyText := \"x\"\ndef index : Fin (byteCount (length keyText)) := 0\n", NULL);
+  query("refs", "index");
+  contains(result, "\"keyText\"");
+  save();
+  batch("def keyText := \"\"\n", "FIN_RANGE");
+  compare(db, copy);
+  fresh();
+  batch("def duration := 2\n"
+        "def lim := limits (millis duration) (bytes 1) (bytes 2) 3 (millis 0)\n"
+        "def limitLaw : Path Nat (millisValue (turnTime lim)) duration := refl\n", NULL);
+  query("refs", "lim");
+  contains(result, "\"duration\"");
+  batch("def duration := 1\n", NULL);
+  contains(result, "\"checked\":1");
+  contains(result, "\"dependent_checks\":0");
+  rebuilt("def duration := 1\n"
+          "def lim := limits (millis duration) (bytes 1) (bytes 2) 3 (millis 0)\n"
+          "def limitLaw : Path Nat (millisValue (turnTime lim)) duration := refl\n");
+  save();
+  batch("def duration := 0\n", "LIMIT_RANGE");
+  contains(fault, "lim");
+  compare(db, copy);
+  fresh();
+  batch("def idText := \"valid\"\ndef agent := Codex idText ReadOnly\n", NULL);
+  save();
+  batch("def idText := \"--flag\"\n", "AGENT_MODEL");
+  compare(db, copy);
+  fresh();
+  current = "append reservation";
+  batch("def endText := \"\"\n", NULL);
+  FILE *f = fopen(src, "wb");
+  require(f != NULL, "large append");
+  fputs("def s := \"", f);
+  for (int i = 0; i < 65536; ++i) fputc('a', f);
+  fputs("\"\ndef whole := append s endText\n", f);
+  require(!ferror(f) && !fclose(f), "finish large append");
+  add(src, NULL);
+  require(!unlink(src), "remove large append");
+  save();
+  batch("def endText := \"b\"\n", "TEXT_BOUND");
+  contains(fault, "whole");
+  compare(db, copy);
+  fresh();
+  current = "decode target alias replay";
+  batch("cell Choice := yes | no\ndef Target : Type 0 := Choice\n"
+        "def decoded := decode Target \"[0]\"\n", NULL);
+  query("refs", "decoded");
+  contains(result, "\"Target\"");
+  save();
+  batch("def Target : Type 0 := Limits\n", "DB_CONVERSION");
+  contains(fault, "decoded");
+  compare(db, copy);
+  batch("def Target : Type 0 := Nat\n", "DB_CONVERSION");
+  contains(fault, "decoded");
+  compare(db, copy);
+  fresh();
+  current = "result monad replay";
+  batch("def base : Nat := 1\n"
+        "def start : Result Nat DecodeFault := pure base\n"
+        "def wrapped : Result Nat DecodeFault := map (fun n => n) "
+        "(bind start (fun (n : Nat) => Ok Nat DecodeFault n))\n"
+        "def rlaw : Path (Result Nat DecodeFault) wrapped (Ok Nat DecodeFault 1) := refl\n", NULL);
+  save();
+  batch("def base : Nat := 2\n", "PATH_END");
+  contains(fault, "rlaw");
+  compare(db, copy);
+  batch("def base : Nat := natSub 2 1\n", NULL);
+  contains(result, "\"checked\":1");
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"laws\":1");
+  rebuilt("def base : Nat := natSub 2 1\n"
+          "def start : Result Nat DecodeFault := pure base\n"
+          "def wrapped : Result Nat DecodeFault := map (fun n => n) "
+          "(bind start (fun (n : Nat) => Ok Nat DecodeFault n))\n"
+          "def rlaw : Path (Result Nat DecodeFault) wrapped (Ok Nat DecodeFault 1) := refl\n");
+  fresh();
+  current = "S4 help codes";
+  const char *s4_codes[] = {
+    "LEX_TEXT", "LEX_UTF8", "TEXT_BOUND", "LIMIT_RANGE", "AGENT_MODEL", "REFUSE_CODEC"
+  };
+  for (size_t i = 0; i < sizeof s4_codes / sizeof *s4_codes; ++i) {
+    query("why", s4_codes[i]);
+    absent(result, "Correct the reported constraint");
+  }
+  current = "face-restricted system replay";
+  batch("def pad : Text := \"a\"\n"
+        "def f : (p : Path Text \"\" \"b\") -> Path Text \"x\" \"x\" :=\n"
+        "  fun p (i : I) =>\n"
+        "    hcomp Text (~i \\/ i) (fun (j : I) => [\n"
+        "      ~i -> (fun (_ : Text) => \"x\") (append (p @ i) pad),\n"
+        "       i -> \"x\"\n"
+        "    ]) \"x\"\n", NULL);
+  batch("def pad : Text := \"b\"\n", NULL);
+  contains(result, "\"checked\":1");
+  contains(result, "\"dependent_checks\":0");
+  fresh();
+  batch("def pad : Text := \"a\"\n"
+        "def f : (p : Path Text \"\" \"b\") -> Path Text \"a\" \"a\" :=\n"
+        "  fun p (i : I) =>\n"
+        "    hcomp Text (~i \\/ i) (fun (j : I) => [\n"
+        "      ~i -> append (p @ i) pad,\n"
+        "       i -> pad\n"
+        "    ]) pad\n", NULL);
+  batch("def pad : Text := append \"\" \"a\"\n", NULL);
+  contains(result, "\"checked\":1");
+  contains(result, "\"dependent_checks\":0");
+  fresh();
+  batch("def pad : Text := \"\"\n"
+        "def f : (p : Path Text \"a\" \"b\") -> Path Text \"x\" \"x\" :=\n"
+        "  fun p (i : I) =>\n"
+        "    hcomp Text (~i \\/ i) (fun (j : I) => [\n"
+        "      ~i -> (fun (_ : Text) => \"x\") (append (p @ i) pad),\n"
+        "       i -> \"x\"\n"
+        "    ]) \"x\"\n", NULL);
+  save();
+  f = fopen(src, "wb");
+  require(f != NULL, "face overflow");
+  fputs("def pad : Text := \"", f);
+  for (int i = 0; i < 65536; ++i) fputc('c', f);
+  fputs("\"\n", f);
+  require(!ferror(f) && !fclose(f), "finish face overflow");
+  add(src, "TEXT_BOUND");
+  contains(fault, "f");
+  require(!unlink(src), "remove face overflow");
+  compare(db, copy);
+  fresh();
+  current = "large text signature print";
+  f = fopen(src, "wb");
+  require(f != NULL, "large text signature");
+  fputs("def s : Text := \"", f);
+  for (int i = 0; i < 32768; ++i) fputc('a', f);
+  fputs("\"\ndef law : Path Text s s := refl\n", f);
+  require(!ferror(f) && !fclose(f), "finish large text signature");
+  add(src, NULL);
+  require(!unlink(src), "remove large text signature");
+  query("type", "law");
+  contains(result, "PathP (fun x => Text)");
+  require(strlen(result) > 65536u, "full large signature printed");
+  fresh();
+  current = "legacy collision precedence";
+  run_craft("legacy_append", other);
+  write_file(src, "def s : Text := append \"hi\" \"!\"\n");
+  run(NULL, other, "add", src, NULL, NULL);
+  run(NULL, other, "rename", "append", "oldAppend", NULL);
+  write_file(src, "def n : Nat := oldAppend\n");
+  run(NULL, other, "add", src, NULL, NULL);
+  require(!unlink(src) && !unlink(other), "remove legacy append");
+  run_craft("legacy_agent", other);
+  write_file(src, "def bot : Agent := Codex \"m\" ReadOnly\n");
+  run(NULL, other, "add", src, NULL, NULL);
+  run(NULL, other, "find", "Agent", NULL, NULL);
+  contains(result, "\"bot\"");
+  run(NULL, other, "rename", "Agent", "OldAgent", NULL);
+  write_file(src, "def x : OldAgent := mkA\n");
+  run(NULL, other, "add", src, NULL, NULL);
+  run(NULL, other, "find", "OldAgent", NULL, NULL);
+  contains(result, "\"x\"");
+  absent(result, "\"bot\"");
+  run(NULL, other, "find", "Agent", NULL, NULL);
+  contains(result, "\"bot\"");
+  absent(result, "\"x\"");
+  require(!unlink(src) && !unlink(other), "remove legacy agent");
+  current = "storage";
+}
+
 int main(void) {
   require(mkdtemp(dir) != NULL, "private database directory");
   file_path(db, "parley.db");
@@ -1223,9 +1499,15 @@ int main(void) {
   faults();
   review_regressions();
   programs();
+  printf("S3 controls: %d commands, %d expected refusals, %d assertions before cleanup\n",
+         runs, refusals, assertions);
+  require(!fflush(stdout), "flush S3 counts before fork");
+  data_programs();
+  data_replay();
+  erased_data();
   require(!unlink(out) && !unlink(err) && !unlink(copy), "remove test files");
   require(!rmdir(dir), "no sidecars left");
-  printf("S3: %d commands, %d expected refusals, %d assertions, 0 failures\n",
+  printf("storage: %d commands, %d expected refusals, %d assertions, 0 failures\n",
          runs, refusals, assertions);
   return 0;
 }

@@ -4,7 +4,8 @@ The unit of admission is the full source file with its embedded domain.
 `build/langc check FILE` checks every declaration and proves each scalar
 entry safe. The same check runs before `eval`, `ir`, `abi` and `build`.
 Checking a library does not make every library value an executable.
-S3 adds [storage](STORAGE.md). There is no prompt ABI.
+S3 adds [storage](STORAGE.md). S4 adds [checked data](DATA.md).
+There is no prompt ABI.
 
 ## Port record
 
@@ -48,6 +49,15 @@ It records value reads during checking, including reads for type
 conversion, and retains enough syntax to replay path endpoints.
 Both paths call `lower_definition` and `ir_verify` on scalar entries.
 Only the file commands emit or run code.
+
+**Data.** A Text literal carries immutable UTF-8 bytes and a byte count.
+Conversion uses the full span, including embedded zeroes. Transport and
+composition use the discrete rules. The checker proves append capacity,
+validates every Limits and Agent construction and checks all arms of a
+decoder target. `pure`, `map` and `bind` for Result elaborate to checked
+definitions. The evaluator can normalize these terms before lowering.
+An open text or decode operation left in a scalar entry fails with
+`REFUSE_RESIDUAL`. No text pointer, constructor or decoder crosses the ABI.
 
 **Conversion.** Evaluation opens binders with fresh levels and compares
 normal forms. Computation includes beta, projections, cases, primitive
@@ -206,9 +216,10 @@ an import, an axiom or a new primitive.
 
 ## Limits
 
-| Resource | S2 bound |
+| Resource | Bound |
 |---|---|
 | Compiler input and arena | 1 MiB of source per program and a 1 GiB compiler arena |
+| Text and decoding | 65536 bytes per Text. Decoder input at most 8192 bytes. See [checked data](DATA.md) for depth, node, signature and output limits. |
 | Parser, checker, source evaluator | Depth limits of 1000, 2000 and 2000 respectively. Evaluation fuel is 20,000,000 steps. Compiler limits can refuse normalization. |
 | Finite case fallback | At most 4096 enumerated cases per declaration if symbolic checking fails. A runtime switch can have 1 to 64 arms. |
 | Loop proofs | At most 4096 input combinations, 8192 iterations per loop and 200,000 work steps per input. All inputs together have 3,200,000 work steps. |
@@ -216,7 +227,7 @@ an import, an axiom or a new primitive.
 | Wasm locals and stack | At most 1024 IR locals including parameters, plus three scratch locals. Conservative bound of 128 for operands and nested control frames. |
 | Wasm bytes and memory | At most 16 MiB per module. One private 64 KiB page with equal minimum and maximum, or 8192 eight-byte words. |
 
-These limits apply to the S2 subset on the [pinned host](../PIN).
+These limits apply to the current subset on the [pinned host](../PIN).
 They do not guarantee that the host can allocate resources or survive
 external interruption. A future extension must prove its own new
 operations. See [STATUS](STATUS.md) for E-3 to E-11.

@@ -2,6 +2,7 @@
    the declaration checker on a stored dependent. */
 #include "db/internal.h"
 #include "front/lower.h"
+#include "front/data.h"
 
 static int fits(Store *s, int add, const Value *a, const Value *b) {
   if (!a || !b || a->kind != VAL_NAT || b->kind != VAL_NAT ||
@@ -15,6 +16,23 @@ static int fits(Store *s, int add, const Value *a, const Value *b) {
 static int arithmetic(Store *s, const Core *t, const Env *env, uint32_t level) {
   if (!t) return 1;
   Machine *m = &s->m;
+  if (t->kind == CORE_OP && t->op == OP_SYSTEM) {
+    for (uint32_t k = 0; k + 1u < t->argc; k += 2u) {
+      if (!arithmetic(s, t->args[k], env, level)) return 0;
+      const Value *key = face_norm(m, eval_core(m, env, t->args[k]));
+      if (!key) return 0;
+      if (!key->conj_count) {
+        if (!arithmetic(s, t->args[k + 1u], env, level)) return 0;
+        continue;
+      }
+      for (uint32_t j = 0; j < key->conj_count; ++j) {
+        const Env *fe = NULL;
+        if (!env_face(m, env, &key->conj[j], &fe) ||
+            !arithmetic(s, t->args[k + 1u], fe, level)) return 0;
+      }
+    }
+    return 1;
+  }
   const Env *body = env;
   uint32_t next = level;
   if (t->kind == CORE_LAM || t->kind == CORE_PI || t->kind == CORE_SIGMA ||
@@ -27,6 +45,7 @@ static int arithmetic(Store *s, const Core *t, const Env *env, uint32_t level) {
   if (!arithmetic(s, t->a, env, level) || !arithmetic(s, t->b, body, next)) return 0;
   for (uint32_t i = 0; i < t->argc; ++i)
     if (!arithmetic(s, t->args[i], env, level)) return 0;
+  if (!data_premise(m, t, env)) return 0;
   if (t->kind == CORE_OP && (t->op == OP_NAT_ADD || t->op == OP_NAT_MUL) &&
       t->args[2]->kind == CORE_OP && t->args[2]->op == OP_FITS) {
     const Value *x = eval_core(m, env, t->args[0]);

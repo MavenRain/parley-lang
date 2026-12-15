@@ -1,0 +1,17 @@
+def kindCode : Kind -> Nat := fun k => fold 1 2 3 4 k
+def phaseCode : Phase -> Nat := fun p => fold 1 2 3 4 5 p
+def eventView : Event -> Prod Text (Prod Nat Nat) := fun ev =>
+  fold (fun s => pair s (pair 1 0)) (fun s => pair s (pair 2 0))
+       (fun t => pair "" (pair (kindCode (first t)) (phaseCode (second t)))) ev
+def unknownTool := Tool (pair UnknownKind UnknownPhase)
+def fragment := Delta "é"
+def whole := Snapshot "é水"
+def notices : Path (List (Prod Text (Prod Nat Nat)))
+  [eventView (Delta "one"), eventView (Snapshot "two"), eventView (Delta ""),
+   eventView (Tool (pair ReadTool Started)), eventView (Tool (pair WriteTool Updated)),
+   eventView (Tool (pair RunTool Succeeded)), eventView (Tool (pair RunTool Failed)),
+   eventView unknownTool]
+  [pair "one" (pair 1 0), pair "two" (pair 2 0), pair "" (pair 1 0),
+   pair "" (pair 1 1), pair "" (pair 2 2), pair "" (pair 3 3), pair "" (pair 3 4),
+   pair "" (pair 4 5)] := refl
+def unknownPhaseCode : Nat := second (second (eventView unknownTool))

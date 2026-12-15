@@ -24,4 +24,4 @@ S3 links the pinned SQLite object with the probe flags above.
 Storage format 1 uses all 48 bytes of SHA-384. See docs/STORAGE.md.
 Optional local timings use make probe-hash and make probe-db.
 Run make check at the repository root. See docs/VALIDATION.md for
-the offline probes, scalar target and S3 storage checks.
+the offline probes, scalar target, S3 storage and S4 data checks.

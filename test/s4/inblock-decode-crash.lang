@@ -1,0 +1,1 @@
+cell Crash := c0 (x : (fun (_ : Path (Result Crash DecodeFault) (decode Crash "[0]") (Err Crash DecodeFault WrongShape)) => Nat) refl)

@@ -1,10 +1,12 @@
 # Checked storage
 
-S3 stores a graph of checked parley-lang declarations in one
+The compiler stores a graph of checked parley-lang declarations in one
 `parley.db`. Each name refers to immutable content. Several names may
 share a key and later change independently. The file contains Core,
 types, proof evidence and lookup tables. It contains no input files,
-provider objects, compiled modules or prompt history.
+provider objects, compiled modules or prompt history. Source literals,
+including any text used as a prompt, are part of the checked graph.
+Do not put secrets in them.
 
 ## Commands
 
@@ -93,6 +95,33 @@ database row number or spelling of a user name enters the digest.
   change. The [O2 measurements](../probe/CAPABILITY.md#checked-definitions-and-updates)
   cover checked inputs and substitutions at each candidate width.
 
+### S4 additions to format 1
+
+No existing tag, domain ordinal, role bit, schema or hash prefix changes.
+The new domain declarations follow all S3 declarations. References to
+program members still use their block or key. New source must avoid the
+new reserved names. A stored S3 binding such as a cocell or cell called
+`Agent` retains its identity and key. Core builtins and embedded domain
+names take precedence over colliding stored S3 names in new source and
+`find`, so legacy cell or cocell members cannot hijack core operations
+or domain projections. Rename a colliding top-level binding before
+querying or referencing it by name in that graph; `rename` updates
+top-level binding names only, so colliding non-root members require
+replacing the block if referenced from new source.
+
+- Core tag `0x13` encodes a Text literal. A shortest unsigned LEB128
+  gives its byte count followed by that many UTF-8 bytes, including
+  embedded zeroes. Check length, availability and validity before use.
+  Different source escapes for the same bytes share a key.
+- Operation tags `0x40` through `0x44` represent Text, append, length,
+  compare and decode, in order. Their instance and field numbers are
+  zero. The decoder target is an ordinary type argument. Sum cases
+  and projections use the checked cell encoding. The reader validates
+  arities and projection indices against the embedded domain.
+- The [local codec](DATA.md#local-cell-codec) and data bounds belong
+  to these new operations. An incompatible change to them requires
+  versioning. Use an S4 reader for files containing S4 data.
+
 ### Independent vectors
 
 The tests use `shasum -a 384` results for hand-framed inputs and compare
@@ -113,6 +142,15 @@ core  0101010000000a00000000020200
       0100
 type  01010a00000000
 key   4a94e475d7ec06d8d7f8e78cde707024dc51fc3d88fb67f6a07490363badfc01c6683a2019295221d19d99d8a1662cf9
+```
+
+The input for `def a := "a\u0000b"` has 38 bytes. The literal bytes
+are `61 00 62`.
+
+```text
+core  0101010000000a40000000130361006200
+type  01010a40000000
+key   a67d2e7eb156e5551616c75e457861b4f6be42e93cd1609c9b0d64623e4bba4aa7600a83c31e595fab3c3443ed197954
 ```
 
 ## Rows and identity
@@ -168,7 +206,11 @@ files is outside this interface.
    endpoints under fresh arguments and regenerate a reflexivity witness
    from the new left endpoint only if both ends agree on a constant
    line. Recheck finite indices and `AddFits` and `MulFits` literals.
-   Compare resolved annotations. For other unfolded inputs require the
+   Replay append size, limit fields and model identifiers in terms under
+   their binders before evaluating affected annotations. These reads use
+   the arithmetic role. A type can normalize away the operation itself.
+   Use general conversion evidence for its data premises and for unfolded
+   decoder targets. Compare resolved annotations. For other unfolded inputs require the
    recorded normal forms to match under the proposed bindings. When
    that evidence no longer suffices, supply the dependent declaration
    in the batch for a fresh check. A valid program may need this even

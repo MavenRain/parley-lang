@@ -17,6 +17,17 @@ Use `cell` and `cocell` under the [formation rules](../docs/KERNEL.md).
   use `orMax` to choose that upper limit on failure. This policy belongs
   to the examples. The primitives require evidence at every use.
 
+## Workflow data
+
+The [S4 data](../docs/DATA.md) follow the sample so that the stored
+domain ordinals keep their format 1 meanings. `Text` is a kernel type.
+The carrier `Result A E`, the unit wrappers, records and tag sets are
+checked cells. `pureResult`, `mapResult`, `bindResult`, `model`,
+`permission`, `reservedSlots` and `reservedBytes` are checked definitions.
+The Limits rule proves that the multiplication in `reservedBytes`
+cannot saturate. A separate terminal allowance remains when the
+number of events is zero.
+
 ## Sample families
 
 | Family | Example |

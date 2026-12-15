@@ -1,0 +1,1 @@
+def bad := decode Nat "0"

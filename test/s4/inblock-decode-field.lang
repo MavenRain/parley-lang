@@ -1,0 +1,1 @@
+cell Lie := c0 (x : Path Nat (fold (fun _ => 1) (fun _ => 0) (decode Lie "[1]")) 1) | c1 (n : Nat)

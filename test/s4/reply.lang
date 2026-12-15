@@ -1,0 +1,29 @@
+def question := prompt "请"
+def absent := counts none none none none none
+def reported := counts (some 11118) (some 5) (some 8) none (some 2)
+def final := reply "final" reported
+def emptyFinal := reply "" absent
+def projectionLaw : (s : Text) -> (u : Usage) ->
+  Path (Prod Text (Prod Text Usage))
+    (pair (promptText (prompt s)) (pair (text (reply s u)) (usage (reply s u))))
+    (pair s (pair s u)) := fun s u => refl
+
+def observed := usage final
+def readCounts : Usage -> Usage := fun u =>
+  counts (inputCount u) (outputCount u) (cachedRead u) (cacheWrite u) (reasoningCount u)
+def countsLaw : (i : Option Nat) -> (o : Option Nat) -> (r : Option Nat) ->
+  (w : Option Nat) -> (n : Option Nat) ->
+  Path Usage (readCounts (usage (reply "" (counts i o r w n)))) (counts i o r w n) :=
+  fun i o r w n => refl
+-- probe/CAPABILITY.md reports these three counts in the Codex sample.
+def probeCounts := readCounts (counts (some 11118) (some 5) (some 0) none none)
+def totals : Path (Prod (Option Nat) (Prod (Option Nat) (Prod (Option Nat) (Prod (Option Nat) (Option Nat)))))
+  (pair (inputCount observed) (pair (outputCount observed)
+    (pair (cachedRead observed) (pair (cacheWrite observed) (reasoningCount observed)))))
+  (pair (some 11118) (pair (some 5) (pair (some 8) (pair none (some 2))))) := refl
+
+def zeroCounts := counts (some 0) (some 0) (some 0) (some 0) (some 0)
+def zeroVsAbsent : Path (Prod (Option Nat) (Prod (Option Nat) Text))
+  (pair (cacheWrite zeroCounts) (pair (cacheWrite (usage emptyFinal)) (text emptyFinal)))
+  (pair (some 0) (pair none "")) := refl
+def asNumber : Nat := option 1 (fun n => n) (inputCount absent)

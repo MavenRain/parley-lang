@@ -1,0 +1,1 @@
+def bad : Flag -> Nat := fun f => byteCount (length (flagIf f "x" ""))

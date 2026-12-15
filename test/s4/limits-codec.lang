@@ -1,0 +1,2 @@
+cell Wrapper := wrap (requestLimits : Limits)
+def bad := decode Wrapper "[0,[0,[0,0],[0,1],[0,1],0,[0,0]]]"

@@ -1,0 +1,1 @@
+def bad : Text -> Agent := fun s => Antigravity s ReadOnly

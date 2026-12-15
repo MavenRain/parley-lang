@@ -1,0 +1,2 @@
+cell Loop := stop | again (restLoop : Loop)
+def bad := decode Loop "[0]"

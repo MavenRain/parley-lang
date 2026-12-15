@@ -1,0 +1,1 @@
+def bad : (T : Type 0) -> Result T DecodeFault := fun T => decode T "[0]"

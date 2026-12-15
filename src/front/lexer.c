@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "front/lexer.h"
+#include "front/text.h"
 
 typedef struct {
   const char *text;
@@ -35,6 +36,7 @@ const char *tok_kind_name(TokKind kind) {
     case TOK_EOF: return "end of input";
     case TOK_IDENT: return "a name";
     case TOK_NAT: return "a Nat literal";
+    case TOK_TEXT: return "a Text literal";
     case TOK_LPAREN: return "'('";
     case TOK_RPAREN: return "')'";
     case TOK_COLON: return "':'";
@@ -153,6 +155,26 @@ static int lex_nat(Lexer *lx) {
   return 1;
 }
 
+static int lex_string(Lexer *lx, Arena *arena) {
+  size_t start = lx->pos, used = 0;
+  int line = lx->line, col = lx->col;
+  TextSpan span;
+  StringStatus status = text_string(arena, lx->text + start, lx->len - start, &used, &span);
+  if (status != STRING_OK) {
+    const char *code = status == STRING_UTF8 ? "LEX_UTF8" : status == STRING_SIZE ? "TEXT_BOUND" :
+                       status == STRING_OOM ? "OOM" : "LEX_TEXT";
+    const char *what = status == STRING_UTF8 ? "invalid Unicode scalar or UTF-8 sequence" :
+                       status == STRING_SIZE ? "Text exceeds 65536 bytes" :
+                       status == STRING_OOM ? "no memory for Text" : "invalid or unterminated Text literal";
+    return diag_fail_at(lx->diag, code, NULL, line, col, "%s:%d:%d: %s", lx->source, line, col, what);
+  }
+  advance(lx, used);
+  Token *t = push(lx, TOK_TEXT, start, line, col);
+  t->text = span.data;
+  t->len = span.len;
+  return 1;
+}
+
 static int lex_symbol(Lexer *lx) {
   size_t start = lx->pos;
   int line = lx->line;
@@ -209,7 +231,8 @@ static int lex_text(Arena *arena, const char *source, const char *text, size_t l
     skip_trivia(&lx);
     if (lx.pos >= lx.len) break;
     char c = peek(&lx, 0);
-    int ok = is_ident_start(c) || (generated && c == '.') ? lex_ident(&lx) : is_digit(c) ? lex_nat(&lx) : lex_symbol(&lx);
+    int ok = is_ident_start(c) || (generated && c == '.') ? lex_ident(&lx) :
+             is_digit(c) ? lex_nat(&lx) : c == '"' ? lex_string(&lx, arena) : lex_symbol(&lx);
     if (!ok) return 0;
   }
   push(&lx, TOK_EOF, lx.pos, lx.line, lx.col);

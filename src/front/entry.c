@@ -72,6 +72,20 @@ int entry_eval(Machine *m, uint32_t d, const Entry *e, const uint64_t *args,
   return !m->diag->set;
 }
 
+/* Keep the normal form limit and reserve space for one bounded Text
+   payload, either alone or as a direct field (Prompt, Reply, Event).
+   Each control byte can expand to six ASCII bytes in a quoted literal. */
+static size_t print_capacity(const Value *v) {
+  size_t n = v->kind == VAL_TEXT ? v->text.len : 0;
+  if (val_is(v, OP_CTOR)) {
+    for (uint32_t i = 0; i < v->argc; ++i) {
+      const Value *field = v->args[i];
+      if (field && field->kind == VAL_TEXT && field->text.len > n) n = field->text.len;
+    }
+  }
+  return n <= TEXT_BYTES_MAX ? 65536u + 6u * n : 0;
+}
+
 int eval_command(Machine *m, const IrProgram *prog, const char *name, char *const *args,
                  int argc, FILE *out) {
   Entry e;
@@ -88,10 +102,12 @@ int eval_command(Machine *m, const IrProgram *prog, const char *name, char *cons
     const Value *v;
     if (argc)
       return diag_fail(m->diag, "EVAL_ARGS", name, "a non-entry takes no arguments") + 2;
-    buf = arena_alloc(m->arena, 65536u);
-    if (!buf) return diag_fail(m->diag, "OOM", name, "out of memory") + 1;
     v = def_value(m, d);
-    if (!v || !value_print(m, NULL, 0, v, buf, 65536u))
+    size_t cap = v ? print_capacity(v) : 0;
+    if (!cap) return diag_fail(m->diag, "EVAL_PRINT", name, "invalid normal form") + 1;
+    buf = arena_alloc(m->arena, cap);
+    if (!buf) return diag_fail(m->diag, "OOM", name, "out of memory") + 1;
+    if (!value_print(m, NULL, 0, v, buf, cap))
       return diag_fail(m->diag, "EVAL_PRINT", name, "cannot print a complete normal form") + 1;
     if (fprintf(out, "%s\n", buf) < 0 || fflush(out) != 0 || ferror(out))
       return diag_fail(m->diag, "IO", name, "cannot write output") + 2;

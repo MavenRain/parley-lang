@@ -5,9 +5,9 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**S3 stores checked definitions and their proofs in one SQLite file.**
-The examples use the sample domain, checked cells and cocells. Only
-bounded scalar entries run. They cannot send prompts.
+**S4 checks and evaluates workflow data offline.** It can decode a
+reply into a checked cell and store definitions and proofs in SQLite.
+Only bounded scalar entries run on Wasm. They cannot send prompts.
 Run `make check` from the repository root to build with TinyCC, compare
 source evaluation, the IR interpreter and WebAssembly on Node and Deno,
 and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
@@ -25,6 +25,20 @@ The two evaluations print `42` and `none`. The host prints `42`.
 `addPrice` and `scale` return `Option Nat`. A trap fails the gate even
 if both engines agree. See [the kernel and safety rules](docs/KERNEL.md)
 for proof obligations, refusals and limits.
+
+## Decode a local value
+
+```text
+build/langc check test/s4/decode.lang
+build/langc eval test/s4/decode.lang short
+build/langc eval test/s4/decode.lang missingField
+build/langc abi test/s4/text.lang
+```
+
+The two values are `Ok Review DecodeFault skip` and
+`Err Review DecodeFault WrongShape`. Both evaluate successfully.
+The ABI lists only `observedBytes nat`. See [checked data](docs/DATA.md)
+for the codec, limits, usage fields and supported operations.
 
 ## Store a checked graph
 

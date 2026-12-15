@@ -1,0 +1,21 @@
+def smallest := limits (millis 1) (bytes 0) (bytes 0) 0 (millis 0)
+def largest := limits (millis 2147483647) (bytes 65536) (bytes 65536) 4096 (millis 2147483647)
+def reservations : Limits -> Prod (Prod Nat Nat) (Prod Nat Nat) :=
+  fun l => pair (reservedSlots l) (reservedBytes l)
+def zeroEvents : Path (Prod (Prod Nat Nat) (Prod Nat Nat))
+  (reservations smallest) (pair (pair 0 1) (pair 0 0)) := refl
+def fullEvents : Path (Prod (Prod Nat Nat) (Prod Nat Nat))
+  (reservations largest) (pair (pair 4096 1) (pair 268435456 65536)) := refl
+def terminalOnly := limits (millis 1) (bytes 37) (bytes 65536) 0 (millis 0)
+def separateTerminal : Path (Prod (Prod Nat Nat) (Prod Nat Nat))
+  (reservations terminalOnly) (pair (pair 0 1) (pair 0 37)) := refl
+
+def uneven := limits (millis 1500) (bytes 90) (bytes 15) 7 (millis 250)
+def boundsLaw : Path (Prod (Prod Millis Millis) (Prod (Prod Bytes Bytes) Nat))
+  (pair (pair (turnTime uneven) (cleanupTime uneven))
+    (pair (pair (replyBytes uneven) (eventBytes uneven)) (eventCount uneven)))
+  (pair (pair (millis 1500) (millis 250)) (pair (pair (bytes 90) (bytes 15)) 7)) := refl
+def perTurn : Nat := natDiv (byteCount (replyBytes uneven)) 15
+def witnessLaw : Path (Prod (Option (NonZero Nat)) (Prod Nat (Option (NonZero Nat))))
+  (pair (nonZero (eventCount smallest)) (pair perTurn (nonZero (millisValue (turnTime smallest)))))
+  (pair none (pair 6 (some 1))) := refl

@@ -1,0 +1,31 @@
+-- The former string refusal is now a positive literal.
+def x : Text := "bolt"
+def unitText : (s : Text) -> Path (Prod Text Text)
+  (pair (append "" s) (append s "")) (pair s s) := fun s => refl
+
+def joined := append "aé" "水🚲"
+def observedBytes : Nat := byteCount (length joined)
+def multibyte : Path (Prod Text (Prod Bytes Ordering))
+  (pair joined (pair (length joined) (compare joined "a\u00e9\u6c34\ud83d\udeb2")))
+  (pair "aé水🚲" (pair (bytes 10) Equal)) := refl
+
+def emptyLaw : Path (Prod Bytes (Prod Ordering Ordering))
+  (pair (length "") (pair (compare "" "") (compare "" x)))
+  (pair (bytes 0) (pair Equal Less)) := refl
+
+def escaped : Text := "a\u0000b\"\\\n"
+def bytesLaw : Path (Prod Bytes (Prod Ordering (Prod Ordering Ordering)))
+  (pair (length escaped)
+    (pair (compare "a\u0000b" "a\u0000c")
+      (pair (compare "é" "e\u0301") (compare "ab" "a"))))
+  (pair (bytes 6) (pair Less (pair Greater Greater))) := refl
+
+def through : Text -> Text -> Ordering := fun a b => compare a b
+def signs : Ordering -> Nat := fun o => fold 1 2 3 o
+def orderLaw : Path (Prod Nat (Prod Nat Nat))
+  (pair (signs (through "a" "b")) (pair (signs (through x x)) (signs (through "水" "é"))))
+  (pair 1 (pair 2 3)) := refl
+def textTransport : Text := transport Text Text refl escaped
+def transportLaw : Path Text textTransport escaped := refl
+def emptyFill : (s : Text) -> Path Text (hcomp Text i0 (fun i => []) s) s :=
+  fun s => refl

@@ -1,0 +1,2 @@
+cell Boom := pt | p1 (i : I) [ ~i -> fold (fun (b : Boom) => b) (fun _ => pt) (decode Boom "[0]"), i -> pt ]
+def crash : Boom := p1 i0

@@ -28,7 +28,8 @@ enum {
   TREE_TAG_IONE = 0x0f,
   TREE_TAG_INEG = 0x10,
   TREE_TAG_IMEET = 0x11,
-  TREE_TAG_IJOIN = 0x12
+  TREE_TAG_IJOIN = 0x12,
+  TREE_TAG_TEXT = 0x13
 };
 
 typedef struct {
@@ -137,7 +138,8 @@ static const Byte tags[] = {
   [CORE_APP] = TREE_TAG_APP, [CORE_OP] = TREE_TAG_OP, [CORE_PLAM] = TREE_TAG_PLAM,
   [CORE_PAPP] = TREE_TAG_PAPP, [CORE_PATHP] = TREE_TAG_PATHP,
   [CORE_IZERO] = TREE_TAG_IZERO, [CORE_IONE] = TREE_TAG_IONE,
-  [CORE_INEG] = TREE_TAG_INEG, [CORE_IMEET] = TREE_TAG_IMEET, [CORE_IJOIN] = TREE_TAG_IJOIN
+  [CORE_INEG] = TREE_TAG_INEG, [CORE_IMEET] = TREE_TAG_IMEET, [CORE_IJOIN] = TREE_TAG_IJOIN,
+  [CORE_TEXT] = TREE_TAG_TEXT
 };
 
 static const Op operations[] = {
@@ -149,7 +151,8 @@ static const Op operations[] = {
   OP_NAT_LE, OP_FLAG_IF, OP_NAT_DIV, OP_NAT_MOD, OP_PROJ, OP_INTERVAL, OP_TRANSP,
   OP_SYSTEM, OP_HCOMP, OP_FIN, OP_FIN_ADD, OP_FIN_NEG, OP_FIN_CASE, OP_GLUE,
   OP_GLUE_ELEM, OP_UNGLUE, OP_NONZERO, OP_NONZERO_OF, OP_NONZERO_VALUE, OP_ADD_FITS,
-  OP_MUL_FITS, OP_FITS, OP_ADD_FITS_OF, OP_MUL_FITS_OF, OP_NAT_MUL, OP_FIN_VALUE
+  OP_MUL_FITS, OP_FITS, OP_ADD_FITS_OF, OP_MUL_FITS_OF, OP_NAT_MUL, OP_FIN_VALUE,
+  OP_TEXT, OP_APPEND, OP_LENGTH, OP_COMPARE, OP_DECODE
 };
 
 typedef struct {
@@ -358,6 +361,62 @@ static const Core *const *terms(Codec *c, const Core *const *terms, uint32_t n,
   return c->read ? list : terms;
 }
 
+static int op_shape_ok(const Machine *m, const Core *p) {
+  if (((p->op == OP_FAMILY || p->op == OP_FOLD_FAMILY) && p->inst < m->family_count) ||
+      (p->op == OP_CTOR && p->inst < m->ctor_count)) {
+    if (!op_instance_arity_ok(m, p->op, p->inst, p->argc)) return 0;
+  }
+  if (p->op == OP_ELIM && p->field > 0 && p->field - 1u < m->family_count) {
+    const FamilyInfo *f = &m->families[p->field - 1u];
+    if (f->block_count != 1u || p->inst != f->ctor_count) return 0;
+  }
+  if (p->op == OP_PROJ && p->inst < m->ctor_count) {
+    const CtorInfo *ci = &m->ctors[p->inst];
+    if (ci->family >= m->family_count ||
+        m->families[ci->family].ctor_count != 1u ||
+        ci->interval_count != 0u ||
+        p->field >= ci->field_count) return 0;
+  }
+  return 1;
+}
+
+static int valid_ops(const Machine *m, const Core *p) {
+  if (!p) return 1;
+  if (p->kind == CORE_OP && !op_shape_ok(m, p)) return 0;
+  if (!valid_ops(m, p->a) || !valid_ops(m, p->b)) return 0;
+  for (uint32_t j = 0; j < p->argc; ++j)
+    if (!valid_ops(m, p->args[j])) return 0;
+  return 1;
+}
+
+static int valid_node_ops(const Machine *m, const Node *n) {
+  Counts a = n->start;
+  for (uint32_t j = 0; j < n->size.family; ++j) {
+    const FamilyInfo *f = &m->families[a.family + j];
+    for (uint32_t i = 0; i < f->param_count; ++i)
+      if (!valid_ops(m, f->param_types[i])) return 0;
+    for (uint32_t i = 0; i < f->index_count; ++i)
+      if (!valid_ops(m, f->index_types[i])) return 0;
+  }
+  for (uint32_t j = 0; j < n->size.ctor; ++j) {
+    const CtorInfo *ci = &m->ctors[a.ctor + j];
+    const FamilyInfo *f = &m->families[ci->family];
+    for (uint32_t i = 0; i < ci->field_count; ++i)
+      if (!valid_ops(m, ci->fields[i].type)) return 0;
+    if (ci->result) {
+      for (uint32_t i = 0; i < f->index_count; ++i)
+        if (!valid_ops(m, ci->result[i])) return 0;
+    }
+    if (!valid_ops(m, ci->boundary)) return 0;
+  }
+  for (uint32_t j = 0; j < n->size.def; ++j) {
+    const DefInfo *d = &m->defs[a.def + j];
+    if (!valid_ops(m, d->annotation) || !valid_ops(m, d->body) ||
+        !valid_ops(m, n->prior_types[j])) return 0;
+  }
+  return 1;
+}
+
 static void operation(Codec *c, Core *p) {
   const unsigned total = sizeof operations / sizeof *operations;
   unsigned tag = 0;
@@ -380,10 +439,17 @@ static void operation(Codec *c, Core *p) {
   } else p->field = count(c, p->field);
   p->argc = count(c, p->argc);
   if (!op_arity_ok(p->op, p->argc) ||
+      (p->op >= OP_TEXT && (p->inst || p->field)) ||
+      ((p->op == OP_FAMILY || p->op == OP_FOLD_FAMILY || p->op == OP_CTOR) && p->field) ||
       (p->op == OP_SYSTEM && p->argc % 2) ||
       (p->op == OP_FIN_CASE && p->argc < 2) ||
-      (p->op == OP_ELIM && (p->argc < 3 || p->inst + 2 != p->argc)) ||
+      (p->op == OP_ELIM && (p->argc < 3 || p->inst + 2 != p->argc ||
+                            (!p->field && p->inst != 1u && p->inst != 2u))) ||
       (p->op == OP_FOLD_FAMILY && p->argc < 2)) bad(c);
+  if (c->failed) return;
+  /* Validate variable arities and projection legality against all
+     checked embedded domain and already-ready dependency cells. */
+  if (!op_shape_ok(&c->s->m, p)) bad(c);
 }
 
 /* Rebuild readable binder names without making them part of identity.
@@ -434,6 +500,17 @@ static const Core *tree(Codec *c, const Core *in, uint32_t level, int optional) 
     break;
   case CORE_GLOBAL:
     p->index = reference(c, REF_DEF, p->index);
+    break;
+  case CORE_TEXT:
+    if (c->read) {
+      p->text.len = get_count(c, &c->in, TEXT_BYTES_MAX);
+      p->text.data = (const char *)take(c, &c->in, p->text.len);
+    }
+    if (!text_valid(p->text.data, p->text.len)) bad(c);
+    else if (!c->read) {
+      tree_leb(&c->out, p->text.len);
+      if (p->text.len) tree_put(&c->out, p->text.data, p->text.len);
+    }
     break;
   case CORE_NAT:
   case CORE_UNIV:
@@ -789,6 +866,8 @@ int decode_node(Store *s, Node *n) {
   Machine *m = &s->m;
   m->family_count += n->size.family;
   m->ctor_count += n->size.ctor;
+  if (!valid_node_ops(m, n))
+    return db_error(s, "DB_CORRUPT", "invalid operation arity or projection");
   for (uint32_t j = 0; j < n->size.family; ++j) {
     FamilyInfo *f = &m->families[n->start.family + j];
     if (f->is_cocell_pos) f->cocell_name = n->name;

@@ -1,0 +1,1 @@
+def bad := map (fun (n : Nat) => Nat) (Ok Nat DecodeFault 0)

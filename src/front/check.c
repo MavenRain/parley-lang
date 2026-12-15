@@ -4,6 +4,7 @@
    hint) or its type is inferred. Two types are equal when their normal forms
    are equal (front/eval.c). The checker writes core terms (front/core.h). */
 #include "front/check.h"
+#include "front/data.h"
 #include "front/lexer.h"
 #include "front/parser.h"
 
@@ -37,6 +38,7 @@ typedef struct {
   const Env *env;     /* a variable for each binder */
   uint32_t level;     /* the number of binders */
   unsigned depth;
+  unsigned checking_type; /* A checked type may be stored in normal form. */
   unsigned finite_cases; /* total fallback cases in this declaration */
   uint32_t eta_count;
   uint32_t self;       /* the first family of the block whose fields are checked, or NO_FAMILY */
@@ -98,6 +100,7 @@ typedef enum {
   RULE_TRANSP,
   RULE_HCOMP,
   RULE_NAT2,
+  RULE_DATA,
   RULE_FLAG_IF,
   RULE_NONZERO,       /* NonZero Nat */
   RULE_NONZERO_OF,    /* nonZero x */
@@ -125,6 +128,11 @@ typedef struct {
 
 static const Builtin BUILTINS[] = {
   {"Nat", 0, RULE_TYPE0, OP_NAT, OP_NAT, 0},
+  {"Text", 0, RULE_TYPE0, OP_TEXT, OP_TEXT, 0},
+  {"append", 2, RULE_DATA, OP_APPEND, OP_TEXT, 0},
+  {"length", 1, RULE_DATA, OP_LENGTH, OP_FAMILY, 0},
+  {"compare", 2, RULE_DATA, OP_COMPARE, OP_FAMILY, 0},
+  {"decode", 2, RULE_DATA, OP_DECODE, OP_FAMILY, 0},
   {"Flag", 0, RULE_TYPE0, OP_FLAG, OP_NAT, 0},
   {"Unit", 0, RULE_TYPE0, OP_UNIT, OP_NAT, 0},
   {"Prod", 2, RULE_TYPE2, OP_PROD, OP_NAT, 0},
@@ -431,6 +439,7 @@ static int value_has_univ(Checker *c, const Value *t, uint32_t level, unsigned d
   case VAL_PLAM:
     return value_has_univ(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
   case VAL_PATHP:
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_VAR:
   case VAL_IVAL:
@@ -515,6 +524,7 @@ static int value_has_type_ctor(Checker *c, const Value *t, uint32_t level, unsig
   case VAL_PLAM:
     return value_has_type_ctor(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
   case VAL_UNIV:
+  case VAL_TEXT:
   case VAL_NAT:
   case VAL_VAR:
   case VAL_IVAL:
@@ -675,7 +685,9 @@ static const Core *try_infer(Checker *c, const Term *t, const Value **type) {
 
 static const Core *check_type(Checker *c, const Term *t, uint64_t *level) {
   const Value *type = NULL;
+  ++c->checking_type;
   const Core *k = infer(c, t, &type);
+  --c->checking_type;
   if (k == NULL)
     return NULL;
   if (type == NULL || type->kind != VAL_UNIV)
@@ -694,6 +706,85 @@ static const Core *finish(Checker *c, const Core *k, const Value *hint, const Va
   return k;
 }
 
+/* Result is an ordinary cell. Elaborate its three operations to checked
+   domain definitions, retaining the type arguments in stored Core. */
+static int is_result(Checker *c, const Value *t) {
+  if (!val_is(t, OP_FAMILY) || t->argc != 2 || t->inst >= c->m->family_count) return 0;
+  const FamilyInfo *f = &c->m->families[t->inst];
+  return f->origin == ORIGIN_DOMAIN && !strcmp(f->name, "Result");
+}
+
+static const Value *scope_type_at(const Checker *c, uint32_t level) {
+  for (const Scope *s = c->scope; s != NULL; s = s->next)
+    if (s->level == level) return s->type;
+  return NULL;
+}
+
+static int value_is_type0(Checker *c, const Value *t, uint32_t level, unsigned depth) {
+  if (t == NULL || depth >= CHECK_DEPTH_LIMIT) return 0;
+  switch (t->kind) {
+  case VAL_OP:
+    if (t->op == OP_NAT || t->op == OP_TEXT || t->op == OP_FLAG || t->op == OP_UNIT ||
+        t->op == OP_FIN || t->op == OP_NONZERO || t->op == OP_ADD_FITS || t->op == OP_MUL_FITS)
+      return 1;
+    if (t->op == OP_FAMILY)
+      return t->inst < c->m->family_count && c->m->families[t->inst].universe == 0u;
+    if (t->op == OP_OPTION || t->op == OP_LIST)
+      return t->argc == 1u && value_is_type0(c, t->args[0], level, depth + 1u);
+    if (t->op == OP_PROD || t->op == OP_SUM)
+      return t->argc == 2u &&
+             value_is_type0(c, t->args[0], level, depth + 1u) &&
+             value_is_type0(c, t->args[1], level, depth + 1u);
+    if (t->op == OP_GLUE)
+      return t->argc >= 1u && value_is_type0(c, t->args[0], level, depth + 1u);
+    return 0;
+  case VAL_PI:
+  case VAL_SIGMA:
+    if (val_is(t->dom, OP_INTERVAL))
+      return value_is_type0(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
+    return value_is_type0(c, t->dom, level, depth + 1u) &&
+           value_is_type0(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
+  case VAL_PATHP:
+    return value_is_type0(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
+  case VAL_VAR: {
+    const Value *st = scope_type_at(c, (uint32_t)t->nat);
+    return st != NULL && st->kind == VAL_UNIV && st->nat == 0u;
+  }
+  case VAL_APP: {
+    const Value *args[SPINE_MAX];
+    uint32_t n = 0;
+    const Value *cur = t;
+    while (cur != NULL && cur->kind == VAL_APP && n < SPINE_MAX) {
+      args[n++] = cur->arg;
+      cur = cur->dom;
+    }
+    if (cur == NULL || cur->kind != VAL_VAR) return 0;
+    const Value *ty = scope_type_at(c, (uint32_t)cur->nat);
+    while (n > 0 && ty != NULL && ty->kind == VAL_PI)
+      ty = closure_apply(c->m, ty, args[--n]);
+    return n == 0 && ty != NULL && ty->kind == VAL_UNIV && ty->nat == 0u;
+  }
+  case VAL_STUCK:
+    if (t->op == OP_HCOMP && t->argc >= 1u && t->args[0] != NULL &&
+        t->args[0]->kind == VAL_UNIV && t->args[0]->nat == 0u)
+      return 1;
+    if (t->op == OP_TRANSP && t->argc >= 1u && t->args[0] != NULL) {
+      const Value *u = closure_apply(c->m, t->args[0], val_iend(c->m, 0));
+      return u != NULL && u->kind == VAL_UNIV && u->nat == 0u;
+    }
+    return 0;
+  case VAL_UNIV:
+  case VAL_NAT:
+  case VAL_TEXT:
+  case VAL_LAM:
+  case VAL_PLAM:
+  case VAL_PAPP:
+  case VAL_IVAL:
+    return 0;
+  }
+  return 0;
+}
+
 /* 1 when T is Option A, List A or Sum E A. *ELEM is A. */
 static int carrier_of(const Value *t, Carrier *carrier, const Value **elem) {
   if (val_is(t, OP_OPTION) || val_is(t, OP_LIST)) {
@@ -708,10 +799,12 @@ static int carrier_of(const Value *t, Carrier *carrier, const Value **elem) {
   return 1;
 }
 
-/* SHAPE (Option, List or Sum E) with the element ELEM. */
+/* SHAPE (Option, List, Sum E or Result _ E) with the element ELEM. */
 static const Value *carried(Checker *c, const Value *shape, const Value *elem) {
   if (shape == NULL)
     return NULL;
+  if (is_result(c, shape))
+    return val_make(c->m, OP_FAMILY, shape->inst, 2u, elem, shape->args[1], NULL);
   return val_is(shape, OP_SUM) ? tyop(c, OP_SUM, 2, shape->args[0], elem, NULL) : tyop(c, shape->op, 1, elem, NULL, NULL);
 }
 
@@ -742,28 +835,40 @@ static const Core *fn_into(Checker *c, const Term *t, const Value *dom, const Va
 }
 
 /* The argument type of the function T, from its binder or its type. */
-static const Value *lam_domain(Checker *c, const Term *t) {
+static const Value *lam_domain(Checker *c, const Term *t, int *small) {
   uint64_t level = 0;
   const Value *ft = NULL;
-  if (t->kind == TERM_LAM && t->left != NULL)
-    return here(c, check_type(c, t->left, &level));
-  return try_infer(c, t, &ft) != NULL && ft != NULL && ft->kind == VAL_PI ? ft->dom : NULL;
+  if (small) *small = 0;
+  if (t->kind == TERM_LAM && t->left != NULL) {
+    const Value *dom = here(c, check_type(c, t->left, &level));
+    if (small) *small = dom != NULL && level == 0u;
+    return dom;
+  }
+  if (try_infer(c, t, &ft) != NULL && ft != NULL && ft->kind == VAL_PI) {
+    if (small) *small = value_is_type0(c, ft->dom, c->level, 0u);
+    return ft->dom;
+  }
+  return NULL;
 }
 
 /* The carried argument ARG of map, bind or filter. When ARG does not infer
-   (`inr 3`), its type comes from the expected type and from the binder of
-   the function FN. */
+   (`inr 3`, `pure 1`, nested `map`), its type comes from the expected type
+   and from the binder of the function FN. */
 static const Core *carried_arg(Call *k, const Term *arg, const Term *fn, const Value **type) {
   Checker *c = k->c;
   Carrier carrier = CARRIER_OPTION;
   const Value *elem = NULL;
   const Value *dom;
+  int small = 0;
   const Core *x = try_infer(c, arg, type);
   if (x != NULL) {
     Carrier inf_carrier = CARRIER_OPTION;
     const Value *inf_elem = NULL;
-    dom = lam_domain(c, fn);
-    if (dom != NULL && carrier_of(*type, &inf_carrier, &inf_elem) &&
+    int inf_result = is_result(c, *type);
+    dom = lam_domain(c, fn, &small);
+    if (dom != NULL &&
+        ((inf_result && small && (inf_elem = (*type)->args[0]) != NULL) ||
+         carrier_of(*type, &inf_carrier, &inf_elem)) &&
         !conv_values(c->m, c->level, inf_elem, dom)) {
       Diag saved = *c->m->diag;
       const Value *want = carried(c, *type, dom);
@@ -776,10 +881,11 @@ static const Core *carried_arg(Call *k, const Term *arg, const Term *fn, const V
     }
     return x;
   }
-  if (!carrier_of(k->hint, &carrier, &elem))
+  int hint_result = is_result(c, k->hint);
+  if (!hint_result && !carrier_of(k->hint, &carrier, &elem))
     return infer(c, arg, type);
-  dom = lam_domain(c, fn);
-  if (dom == NULL)
+  dom = lam_domain(c, fn, &small);
+  if (dom == NULL || (hint_result && !small))
     return infer(c, arg, type);
   *type = carried(c, k->hint, dom);
   return check(c, arg, *type);
@@ -790,7 +896,7 @@ static const Core *need_type(Call *k, const char *what) {
 }
 
 static const Core *not_carrier(Call *k, const Value *type) {
-  return nul(FAIL(k->c, "TYPE_MISMATCH", "%s needs a value of type Option A, List A or Sum E A, found a term of type %s", k->b->name, show(k->c, type)));
+  return nul(FAIL(k->c, "TYPE_MISMATCH", "%s needs Option A, List A, Sum E A or Result A E, found %s", k->b->name, show(k->c, type)));
 }
 
 /* Infers the argument I of K as a path. */
@@ -1098,7 +1204,7 @@ static const Core *rule_option(Call *k) {
   const Core *z;
   const Core *f;
   if (o != NULL && val_is(ot, OP_OPTION)) {
-    const Value *dom = lam_domain(c, k->args[1]);
+    const Value *dom = lam_domain(c, k->args[1], NULL);
     if (dom != NULL && !conv_values(c->m, c->level, ot->args[0], dom)) {
       Diag saved = *c->m->diag;
       const Value *want = tyop(c, OP_OPTION, 1, dom, NULL, NULL);
@@ -1176,7 +1282,7 @@ static const Value *elim_case(Checker *c, const Value *pv, const Value *st, uint
 /* A printed motive has no binder annotation. Its domain can instead come
    from the scrutinee at the Unit or Sum argument position. */
 static const Value *elim_domain(Checker *c, const Term *const *args, uint32_t argc) {
-  const Value *dom = lam_domain(c, args[0]);
+  const Value *dom = lam_domain(c, args[0], NULL);
   uint32_t i;
   if (dom != NULL || args[0]->kind != TERM_LAM || args[0]->left != NULL)
     return dom;
@@ -1302,11 +1408,28 @@ static const Core *rule_elim(Call *k) {
   return core_op(c, OP_ELIM, want, 0, cores, want + 2u);
 }
 
+static const Core *result_fn(Checker *c, const char *name, const Value *mt, const Value *b) {
+  Machine *m = c->m;
+  for (uint32_t i = 0; i < m->def_count && m->defs[i].origin == ORIGIN_DOMAIN; ++i) {
+    if (strcmp(m->defs[i].name, name)) continue;
+    const Core *fn = core_index(c, CORE_GLOBAL, i);
+    fn = core_app(c, fn, quote_value(m, c->level, mt->args[0]));
+    if (b) fn = core_app(c, fn, quote_value(m, c->level, b));
+    return core_app(c, fn, quote_value(m, c->level, mt->args[1]));
+  }
+  return nul(FAIL(c, "NAME_UNKNOWN", "missing domain definition %s", name));
+}
+
 static const Core *rule_pure(Call *k) {
   Carrier carrier = CARRIER_OPTION;
   const Value *a = NULL;
+  if (is_result(k->c, k->hint)) {
+    k->type = k->hint;
+    const Core *x = check(k->c, k->args[0], k->type->args[0]);
+    return x ? core_app(k->c, result_fn(k->c, "pureResult", k->type, NULL), x) : NULL;
+  }
   if (!carrier_of(k->hint, &carrier, &a))
-    return need_type(k, "Option A, List A or Sum E A");
+    return need_type(k, "Option A, List A, Sum E A or Result A E");
   k->type = k->hint;
   return op3(k->c, OP_PURE, carrier, 1, check(k->c, k->args[0], a), NULL, NULL);
 }
@@ -1324,6 +1447,17 @@ static const Core *rule_map(Call *k) {
   const Core *f;
   if (x == NULL)
     return NULL;
+  if (is_result(c, mt)) {
+    /* The checked hint establishes that B belongs to Type 0. */
+    if (!k->hint) return need_type(k, "Result B E");
+    if (!is_result(c, k->hint) || !expect(c, mt->args[1], k->hint->args[1]))
+      return nul(FAIL(c, "TYPE_MISMATCH", "map must preserve the Result error type"));
+    k->type = k->hint;
+    b = k->type->args[0];
+    f = check(c, k->args[0], val_arrow(c->m, mt->args[0], b));
+    if (!f) return NULL;
+    return core_app(c, core_app(c, result_fn(c, "mapResult", mt, b), f), x);
+  }
   if (!carrier_of(mt, &carrier, &a))
     return not_carrier(k, mt);
   f = fn_into(c, k->args[0], a, carrier_of(k->hint, &hint_carrier, &hint_elem) ? hint_elem : NULL, &b);
@@ -1344,6 +1478,14 @@ static const Core *rule_bind(Call *k) {
   const Core *f;
   if (x == NULL)
     return NULL;
+  if (is_result(c, mt)) {
+    f = fn_into(c, k->args[1], mt->args[0], k->hint, &res);
+    if (!f) return NULL;
+    if (!is_result(c, res) || !expect(c, mt->args[1], res->args[1]))
+      return nul(FAIL(c, "TYPE_MISMATCH", "bind must preserve the Result error type"));
+    k->type = res;
+    return core_app(c, core_app(c, result_fn(c, "bindResult", mt, res->args[0]), x), f);
+  }
   if (!carrier_of(mt, &carrier, &a))
     return not_carrier(k, mt);
   f = fn_into(c, k->args[1], a, k->hint, &res);
@@ -2041,7 +2183,7 @@ static const Core *rule_unfold(Call *k) {
   if (!val_is(k->hint, OP_LIST))
     return need_type(k, "List A");
   a = k->hint->args[0];
-  st = lam_domain(c, k->args[0]);
+  st = lam_domain(c, k->args[0], NULL);
   seed = st != NULL ? check(c, k->args[2], st) : infer(c, k->args[2], &st);
   if (seed == NULL || !reject_interval(c, st))
     return NULL;
@@ -2842,8 +2984,52 @@ static const Core *rule_flag_if(Call *k) {
   return rule_cond_if(k, OP_FLAG, OP_FLAG_IF);
 }
 
+/* A normalized type can erase the guarded operation, even when its
+   input also occurs elsewhere in the body. Require conversion evidence
+   for those reads. In terms we can replay the operation under binders. */
+static const Core *check_data_premise(Checker *c, const Core *t) {
+  if (!t) return NULL;
+  unsigned char saved = c->m->reading;
+  c->m->reading = c->checking_type ? USE_CONVERSION : USE_ARITHMETIC;
+  int ok = data_premise(c->m, t, c->env);
+  c->m->reading = saved;
+  return ok ? t : NULL;
+}
+
+static const Core *rule_data(Call *k) {
+  Checker *c = k->c;
+  Machine *m = c->m;
+  const Value *text = tyop(c, OP_TEXT, 0, NULL, NULL, NULL);
+  if (!text) return NULL;
+  Op op = k->b->op;
+  const Core *a, *b = NULL;
+  if (op == OP_DECODE) {
+    uint64_t level;
+    a = check_type(c, k->args[0], &level);
+    if (!a) return NULL;
+    unsigned char saved = m->reading;
+    m->reading = USE_CONVERSION;
+    const Value *target = here(c, a);
+    m->reading = saved;
+    if (!target) return NULL;
+    if (level || !val_is(target, OP_FAMILY) || in_block(c, target->inst) || !codec_accepts(m, target))
+      return nul(FAIL(c, "REFUSE_CODEC", "decode needs a closed finite point cell with a bounded codec"));
+    k->type = result_type(m, target);
+  } else {
+    a = check(c, k->args[0], text);
+    if (!a) return NULL;
+    k->type = op == OP_APPEND ? text : data_type(m, op == OP_COMPARE ? "Ordering" : "Bytes");
+  }
+  if (!k->type) return NULL;
+  if (k->b->arity == 2) b = check(c, k->args[1], text);
+  const Core *t = op3(c, op, 0, k->b->arity, a, b, NULL);
+  return op == OP_APPEND ? check_data_premise(c, t) : t;
+}
+
 static const Core *rule(Call *k) {
   switch (k->b->rule) {
+  case RULE_DATA:
+    return rule_data(k);
   case RULE_TYPE0:
     k->type = val_univ(k->c->m, 0);
     return op3(k->c, k->b->op, 0, 0, NULL, NULL, NULL);
@@ -3012,7 +3198,7 @@ static const Core *ctor_app(Call *k, uint32_t ctor) {
   }
   k->type = val_op(c->m, VAL_OP, OP_FAMILY, ci->family, 0, vals, ci->result == NULL ? p : p + f->index_count);
   machine_read_family(c->m, ci->family);
-  return core_op(c, OP_CTOR, ctor, 0, cores, n);
+  return check_data_premise(c, core_op(c, OP_CTOR, ctor, 0, cores, n));
 }
 
 /* A field of a one-constructor family is a projection. */
@@ -3041,12 +3227,23 @@ static const Core *proj_app(Call *k, uint32_t ctor, uint32_t field) {
   return core_op(c, OP_PROJ, ctor, field, &x, 1);
 }
 
-static int find_known(Checker *c, const char *name, Head *h) {
+static int find_builtin(const char *name, Head *h) {
+  for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
+    if (strcmp(BUILTINS[i].name, name) == 0) {
+      h->kind = HEAD_BUILTIN;
+      h->builtin = &BUILTINS[i];
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int find_known_origin(Checker *c, const char *name, Origin origin, Head *h) {
   const Machine *m = c->m;
   uint32_t i;
   uint32_t j;
   for (i = 0; i < m->family_count; i++) {
-    if (strcmp(m->families[i].name, name) == 0) {
+    if (m->families[i].origin == origin && strcmp(m->families[i].name, name) == 0) {
       h->kind = HEAD_FAMILY;
       h->index = i;
       c->self_uses += in_block(c, i);
@@ -3055,7 +3252,9 @@ static int find_known(Checker *c, const char *name, Head *h) {
   }
   for (i = 0; i < m->ctor_count; i++) {
     /* A reserved slot of a block has no name yet. */
-    if (m->ctors[i].name != NULL && strcmp(m->ctors[i].name, name) == 0) {
+    if (m->ctors[i].name != NULL &&
+        m->families[m->ctors[i].family].origin == origin &&
+        strcmp(m->ctors[i].name, name) == 0) {
       h->kind = HEAD_CTOR;
       h->index = i;
       return 1;
@@ -3064,20 +3263,14 @@ static int find_known(Checker *c, const char *name, Head *h) {
   for (i = 0; i < m->ctor_count; i++) {
     /* Record projections require a point constructor. A path constructor
        can reduce to its boundary before a projection can select a field. */
-    for (j = 0; m->families[m->ctors[i].family].ctor_count == 1u && m->ctors[i].interval_count == 0u && j < m->ctors[i].field_count; j++) {
+    const FamilyInfo *f = &m->families[m->ctors[i].family];
+    for (j = 0; f->origin == origin && f->ctor_count == 1u && m->ctors[i].interval_count == 0u && j < m->ctors[i].field_count; j++) {
       if (strcmp(m->ctors[i].fields[j].name, name) == 0) {
         h->kind = HEAD_PROJ;
         h->index = i;
         h->field = j;
         return 1;
       }
-    }
-  }
-  for (i = 0; i < BUILTIN_COUNT; i++) {
-    if (strcmp(BUILTINS[i].name, name) == 0) {
-      h->kind = HEAD_BUILTIN;
-      h->builtin = &BUILTINS[i];
-      return 1;
     }
   }
   return 0;
@@ -3097,9 +3290,18 @@ static int unknown_name(Checker *c, const char *name) {
 static int resolve_head(Checker *c, const Term *head, Head *h) {
   memset(h, 0, sizeof *h);
   h->kind = HEAD_TERM;
-  if (head->kind != TERM_VAR || find_local(c, head->name) != NULL || find_def(c->m, head->name) != NO_DEF)
+  if (head->kind != TERM_VAR || find_local(c, head->name) != NULL)
     return 1;
-  if (!find_known(c, head->name, h))
+  if (find_builtin(head->name, h))
+    return 1;
+  uint32_t d = find_def(c->m, head->name);
+  if (d != NO_DEF && c->m->defs[d].origin == ORIGIN_DOMAIN)
+    return 1;
+  if (find_known_origin(c, head->name, ORIGIN_DOMAIN, h))
+    return 1;
+  if (d != NO_DEF)
+    return 1;
+  if (!find_known_origin(c, head->name, ORIGIN_PROGRAM, h))
     return unknown_name(c, head->name);
   return 1;
 }
@@ -3368,6 +3570,7 @@ static const Core *subst_var_nat(Checker *c, const Core *t, uint32_t depth, uint
   case CORE_VAR:
     return t->index == depth ? core_leaf(c, CORE_NAT, val) : t;
   case CORE_GLOBAL:
+  case CORE_TEXT:
   case CORE_NAT:
   case CORE_UNIV:
   case CORE_IZERO:
@@ -3665,6 +3868,13 @@ static const Core *elab_inner(Checker *c, const Term *t, const Value *hint, cons
   case TERM_VAR:
   case TERM_APP:
     return elab_spine(c, t, hint, type);
+  case TERM_TEXT: {
+    Core *lit = new_core(c, CORE_TEXT);
+    if (!lit) return NULL;
+    lit->text = t->text;
+    *type = tyop(c, OP_TEXT, 0, NULL, NULL, NULL);
+    return finish(c, lit, hint, type);
+  }
   case TERM_NAT: {
     if (val_is(hint, OP_FIN) && hint->args[0]->kind == VAL_NAT) {
       if (t->nat >= hint->args[0]->nat)
@@ -3764,6 +3974,7 @@ static int mentions_block(const Checker *c, const Core *t) {
   switch (t->kind) {
   case CORE_VAR:
   case CORE_GLOBAL:
+  case CORE_TEXT:
   case CORE_NAT:
   case CORE_UNIV:
   case CORE_IZERO:

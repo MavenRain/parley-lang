@@ -52,3 +52,50 @@ def redTotal : (items : List Item) -> Nat :=
   fun (items : List Item) => total (filter (fun (item : Item) => isRed (itemColor item)) items)
 def depth : (s : Stack) -> Nat :=
   fun (s : Stack) => fold 0 (fun (top : Nat) (rest : Nat) => capAdd rest 1) s
+
+-- S4 appends to the format 1 domain. Keep all prior ordinals stable.
+cell Ordering := Less | Equal | Greater
+cell Millis := millis (millisValue : Nat)
+cell Bytes := bytes (byteCount : Nat)
+cell Limits := limits (turnTime : Millis) (replyBytes : Bytes)
+  (eventBytes : Bytes) (eventCount : Nat) (cleanupTime : Millis)
+
+-- First component for notices, second for the terminal result.
+def reservedSlots : Limits -> Prod Nat Nat :=
+  fun l => pair (eventCount l) 1
+def reservedBytes : Limits -> Prod Nat Nat :=
+  fun l => pair (capMul (eventCount l) (byteCount (eventBytes l))) (byteCount (replyBytes l))
+
+cell Prompt := prompt (promptText : Text)
+cell Usage := counts (inputCount : Option Nat) (outputCount : Option Nat)
+  (cachedRead : Option Nat) (cacheWrite : Option Nat) (reasoningCount : Option Nat)
+cell Reply := reply (text : Text) (usage : Usage)
+cell Result (A : Type 0) (E : Type 0) := Ok (successValue : A) | Err (errorValue : E)
+cell DecodeFault := InvalidText | InvalidSyntax | WrongShape | TooLarge
+
+cell Permission := ReadOnly | WorkspaceWrite
+cell Agent := Antigravity (acpModel : Text) (acpPermission : Permission)
+  | Codex (codexModel : Text) (codexPermission : Permission)
+  | Pi (piModel : Text) (piPermission : Permission)
+def model : Agent -> Text :=
+  fun a => fold (fun m _ => m) (fun m _ => m) (fun m _ => m) a
+def permission : Agent -> Permission :=
+  fun a => fold (fun _ p => p) (fun _ p => p) (fun _ p => p) a
+
+cell Reason := Transport | MalformedReply | LostSession | ProcessExit | UnknownReason
+cell Fault := Refused | TimedOut | Over | Limited | Denied | Unavailable
+  | Cancelled | Broken (reason : Reason)
+cell Kind := ReadTool | WriteTool | RunTool | UnknownKind
+cell Phase := Started | Updated | Succeeded | Failed | UnknownPhase
+cell Event := Delta (deltaText : Text) | Snapshot (snapshotText : Text)
+  | Tool (notice : Prod Kind Phase)
+
+-- The success side changes. Both Err branches keep their original value.
+def pureResult : (A : Type 0) -> (E : Type 0) -> A -> Result A E :=
+  fun A E a => Ok A E a
+def mapResult : (A : Type 0) -> (B : Type 0) -> (E : Type 0) ->
+  (A -> B) -> Result A E -> Result B E :=
+  fun A B E f r => fold (fun a => Ok B E (f a)) (fun e => Err B E e) r
+def bindResult : (A : Type 0) -> (B : Type 0) -> (E : Type 0) ->
+  Result A E -> (A -> Result B E) -> Result B E :=
+  fun A B E r f => fold f (fun e => Err B E e) r

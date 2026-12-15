@@ -84,6 +84,11 @@ typedef enum {
   OP_MUL_FITS_OF, /* mulFits a b: some fits, or none when a * b overflows */
   OP_NAT_MUL,     /* natMul a b w: a * b, with w : MulFits a b */
   OP_FIN_VALUE,   /* finValue n i : Nat when i : Fin n */
+  OP_TEXT,        /* discrete cell of bounded UTF-8 literals */
+  OP_APPEND,
+  OP_LENGTH,
+  OP_COMPARE,
+  OP_DECODE,
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -111,11 +116,13 @@ typedef enum {
   CORE_INEG,   /* ~a */
   CORE_IMEET,  /* a /\ b */
   CORE_IJOIN,  /* a \/ b */
+  CORE_TEXT,
 } CoreKind;
 
 typedef struct Core Core;
 struct Core {
   CoreKind kind;
+  TextSpan text;
   uint32_t index;
   uint64_t nat;
   Op op;
@@ -132,6 +139,7 @@ struct Core {
 
 typedef enum {
   VAL_NAT,
+  VAL_TEXT,
   VAL_UNIV,
   VAL_LAM,
   VAL_PI,
@@ -240,6 +248,7 @@ struct Env {
 
 struct Value {
   ValKind kind;
+  TextSpan text;
   uint64_t nat; /* NAT: the number. UNIV: the level. VAR: the level. */
   Op op;        /* OP, STUCK */
   uint32_t inst;
@@ -453,5 +462,6 @@ int value_print(Machine *m, const char *const *names, uint32_t name_count, const
 int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap, int *unprintable);
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field);
 int op_arity_ok(Op op, uint32_t argc);
+int op_instance_arity_ok(const Machine *m, Op op, uint32_t inst, uint32_t argc);
 
 #endif
