@@ -1,0 +1,24 @@
+-- One generator, one operation and a structural eliminator.
+cell Chain (A : Type 0) := atEnd (item : A) | tick (more : Chain A)
+def collapse : Chain Nat -> Nat := fun s => fold (fun (x : Nat) => x) (fun (n : Nat) => natSub n 1) s
+def twice : Nat -> Nat := fun n => collapse (tick Nat (tick Nat (atEnd Nat n)))
+def chainLaw : (n : Nat) -> Path Nat (twice n) (natSub (natSub n 1) 1) := fun n => refl
+-- The path constructor identifies the two point constructors.
+cell Segment := low | high | span (i : I) [ ~i -> low, i -> high ]
+def edge : Path Segment low high := fun (i : I) => span i
+def endsLaw : Path (Prod Segment Segment) (pair (edge @ i0) (edge @ i1)) (pair low high) := refl
+def segmentCode : Segment -> Nat := fun s => fold 8 8 (fun (i : I) => 8) s
+def coherent : Path Nat (segmentCode low) (segmentCode high) := cong segmentCode edge
+def segmentValue : Nat := segmentCode (span i1)
+-- A guarded observation takes a finite walk before looking at the seed.
+cocell Counter (A : Type 0) := generate (observe : A) (next : Counter A)
+def countdown : Nat -> Counter Nat := generate Nat Nat (fun n => n) (fun n => natSub n 1)
+def afterTwo : Nat -> Nat := fun n => observe Nat (next Nat (next Nat (countdown n)))
+def walkLaw : (n : Nat) -> Path (Prod Nat Nat)
+  (pair (observe Nat (countdown n)) (afterTwo n)) (pair n (natSub (natSub n 1) 1)) :=
+  fun n => refl
+-- A real index in a constructor result, separate from uniform parameters.
+cell Ticket : Nat -> Type 0 := issued (number : Nat) : Ticket number
+def indexed : (n : Nat) -> Ticket n := fun n => issued n
+def shown : Nat -> Nat := fun n => number (indexed n)
+def indexLaw : (n : Nat) -> Path Nat (shown n) n := fun n => refl

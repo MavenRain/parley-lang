@@ -16,6 +16,15 @@ typedef enum {
   TOK_FATARROW, /* => */
   TOK_STAR,
   TOK_BAR,
+  TOK_AT,
+  TOK_TILDE,
+  TOK_MEET,
+  TOK_JOIN,
+  TOK_LBRACKET,
+  TOK_RBRACKET,
+  TOK_COMMA,
+  TOK_KW_CELL,
+  TOK_KW_COFAMILY,
   TOK_KW_DEF,
   TOK_KW_REC,
   TOK_KW_FUN,
@@ -42,6 +51,8 @@ typedef struct {
 
 /* SOURCE names the input in diagnostics. Returns 1, or 0 after a diagnostic. */
 int lex_source(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag);
+/* Dotted names are private to the checked elaboration of a cocell. */
+int lex_internal(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag);
 const char *tok_kind_name(TokKind kind);
 
 #endif

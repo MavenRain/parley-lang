@@ -1,0 +1,2 @@
+def p : Path Nat 0 0 := refl
+def bad : Path (Nat -> Nat) (fun (n : Nat) => n) (fun (n : Nat) => n) := p

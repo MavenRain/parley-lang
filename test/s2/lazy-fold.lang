@@ -1,0 +1,2 @@
+def colorValue : Nat := fold 13 (fold (fun (a : Nat) => a) 0 18446744073709551615) 19 red
+def picked : Path Nat colorValue 13 := refl

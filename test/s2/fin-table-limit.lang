@@ -1,0 +1,1 @@
+def addOne : Fin 65 -> Nat := fun k => natAdd (finValue 65 k) 1 fits

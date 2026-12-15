@@ -1,0 +1,19 @@
+def T : Sum Unit Unit -> Type 1 :=
+  fun (b : Sum Unit Unit) => either (fun (_ : Unit) => Type 0) (fun (_ : Unit) => Unit -> Type 0) b
+
+def u0 : (b : Sum Unit Unit) -> T b :=
+  fun (b : Sum Unit Unit) => elim (fun (x : Sum Unit Unit) => T x) (fun (_ : Unit) => Nat) (fun (_ : Unit) => fun (_ : Unit) => Nat) b
+
+def lhs : (b : Sum Unit Unit) -> T b :=
+  hcomp ((x : Sum Unit Unit) -> T x) i0 (fun (_ : I) => [ ]) u0
+
+def rhs : (b : Sum Unit Unit) -> T b :=
+  fun (b : Sum Unit Unit) => hcomp (T b) i0 (fun (_ : I) => [ ]) (u0 b)
+
+def sameFun : Path ((b : Sum Unit Unit) -> T b) lhs rhs := refl
+def sameAtLeft : Path (T (inl unit)) (lhs (inl unit)) (rhs (inl unit)) := refl
+
+cell S1 := base | loop (i : I) [ ~i -> base, i -> base ]
+def foldU1 : (x : S1) -> Type 1 := fun (x : S1) => fold (Type 0) refl x
+def checkFoldU1 : Path (Type 1) (Type 0) (Type 0) :=
+  fun (j : I) => foldU1 (hcomp S1 (~j \/ j) (fun (i : I) => [ ~j -> base, j -> loop i ]) (loop j))

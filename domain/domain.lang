@@ -1,6 +1,39 @@
--- Sample domain. Replace it with your design. See domain/README.md.
--- Each family, constructor, field and def name here becomes a core name
--- (rule R4). Only this file can declare a family (rule R1).
+-- Checked prelude. The Kan operations use these actual definitions.
+def transport : (X : Type 0) -> (Y : Type 0) -> Path (Type 0) X Y -> X -> Y :=
+  fun (X : Type 0) => fun (Y : Type 0) => fun (p : Path (Type 0) X Y) => fun (a : X) => transp (fun (i : I) => p @ i) i0 a
+def subst : (A : Type 0) -> (B : A -> Type 0) -> (x : A) -> (y : A) -> Path A x y -> B x -> B y :=
+  fun (A : Type 0) => fun (B : A -> Type 0) => fun (x : A) => fun (y : A) => fun (p : Path A x y) => fun (b : B x) =>
+    transp (fun (i : I) => B (p @ i)) i0 b
+def trans : (A : Type 0) -> (x : A) -> (y : A) -> (z : A) -> Path A x y -> Path A y z -> Path A x z :=
+  fun (A : Type 0) => fun (x : A) => fun (y : A) => fun (z : A) => fun (p : Path A x y) => fun (q : Path A y z) =>
+    fun (j : I) => hcomp A (~j \/ j) (fun (i : I) => [ ~j -> x, j -> q @ i ]) (p @ j)
+def isContr : (A : Type 0) -> Type 0 :=
+  fun (A : Type 0) => Sigma (c : A) ((x : A) -> Path A c x)
+def fiber : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> (y : B) -> Type 0 :=
+  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => fun (y : B) => Sigma (x : A) (Path B (f x) y)
+def isEquiv : (A : Type 0) -> (B : Type 0) -> (f : A -> B) -> Type 0 :=
+  fun (A : Type 0) => fun (B : Type 0) => fun (f : A -> B) => (y : B) -> isContr (fiber A B f y)
+def Equiv : (A : Type 0) -> (B : Type 0) -> Type 0 :=
+  fun (A : Type 0) => fun (B : Type 0) => Sigma (f : A -> B) (isEquiv A B f)
+def idEquiv : (A : Type 0) -> Equiv A A :=
+  fun (A : Type 0) => pack (fun (x : A) => x) (fun (y : A) =>
+    pack (pack y refl) (fun (z : fiber A A (fun (x : A) => x) y) =>
+      fun (i : I) => pack (payload z @ ~i) (fun (j : I) => payload z @ (~i \/ j))))
+def ua : (A : Type 0) -> (B : Type 0) -> (e : Equiv A B) -> Path (Type 0) A B :=
+  fun (A : Type 0) => fun (B : Type 0) => fun (e : Equiv A B) =>
+    fun (i : I) => Glue B (~i \/ i) (fun (_ : I) => [ ~i -> pack A e, i -> pack B (idEquiv B) ])
+
+-- Evidence is local to the successful branch. Each caller chooses
+-- explicitly whether to propagate absence or cap the sample total.
+def tryAdd : Nat -> Nat -> Option Nat := fun a b =>
+  map (fun (w : AddFits a b) => natAdd a b w) (addFits a b)
+def tryMul : Nat -> Nat -> Option Nat := fun a b =>
+  map (fun (w : MulFits a b) => natMul a b w) (mulFits a b)
+def orMax : Option Nat -> Nat := fun x => option 18446744073709551615 (fun n => n) x
+def capAdd : Nat -> Nat -> Nat := fun a b => orMax (tryAdd a b)
+def capMul : Nat -> Nat -> Nat := fun a b => orMax (tryMul a b)
+
+-- The embedded sample is the only input allowed to declare kit families.
 family Color := red | green | blue
 family Item := makeItem (itemColor : Color) (itemPrice : Nat) (itemCount : Nat)
 family Stack := bottom | push (top : Nat) (rest : Stack)
@@ -10,12 +43,12 @@ family Tree := tip | fork (forkLeft : Tree) (forkRight : Tree)
 family Lot (size : Nat) := makeLot (lotPrice : Nat)
 
 def lineTotal : (item : Item) -> Nat :=
-  fun (item : Item) => natMul (itemPrice item) (itemCount item)
+  fun (item : Item) => capMul (itemPrice item) (itemCount item)
 def isRed : (color : Color) -> Flag :=
   fun (color : Color) => fold flagYes flagNo flagNo color
 def total : (items : List Item) -> Nat :=
-  fun (items : List Item) => fold (fun (item : Item) (acc : Nat) => natAdd (lineTotal item) acc) 0 items
+  fun (items : List Item) => fold (fun (item : Item) (acc : Nat) => capAdd (lineTotal item) acc) 0 items
 def redTotal : (items : List Item) -> Nat :=
   fun (items : List Item) => total (filter (fun (item : Item) => isRed (itemColor item)) items)
 def depth : (s : Stack) -> Nat :=
-  fun (s : Stack) => fold 0 (fun (top : Nat) (rest : Nat) => natAdd rest 1) s
+  fun (s : Stack) => fold 0 (fun (top : Nat) (rest : Nat) => capAdd rest 1) s

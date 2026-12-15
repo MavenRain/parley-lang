@@ -1,0 +1,1 @@
+def fake : (n : Nat) -> Nat := fun n => finValue 3 n

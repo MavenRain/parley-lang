@@ -1,0 +1,4 @@
+def choice : Flag -> Nat := fun b =>
+  first (flagIf b (pair 42 (fold (fun (a : Nat) => a) 0 18446744073709551615))
+                  (pair 7 (fold (fun (a : Nat) => a) 1 18446744073709551615)))
+def outcomes : Path (Prod Nat Nat) (pair (choice flagYes) (choice flagNo)) (pair 42 7) := refl

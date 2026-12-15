@@ -1,0 +1,1 @@
+def Hidden : Option (Type 0 -> Type 0) := some (fun (A : Type 0) => A -> Nat)

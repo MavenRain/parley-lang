@@ -1,6 +1,21 @@
-def evidence : Nat -> Eq Nat 0 0 := fun n => flagIf (natEq (natAdd n 1) 0) refl refl
-def proofMove : Nat -> Nat := fun n => transport (fun (x : Nat) => Nat) (evidence n) 7
-def proofSymm : Nat -> Nat := fun n => transport (fun (x : Nat) => Nat) (symm (evidence n)) 7
-def baseProof : Eq Nat 0 0 := refl
-def proofTrans : Nat -> Nat := fun n => transport (fun (x : Nat) => Nat) (trans baseProof (evidence n)) 7
-def proofCong : Nat -> Nat := fun n => transport (fun (x : Nat) => Nat) (cong (fun (x : Nat) => x) (evidence n)) 7
+-- A required condition survives reduction of the path it justifies.
+def evidence : (n : Nat) -> AddFits n 1 -> Path Nat 0 0 := fun n w =>
+  flagIf (natEq (natAdd n 1 w) 0) refl refl
+def usePath : Path Nat 0 0 -> Nat := fun p =>
+  subst Nat (fun (x : Nat) => Nat) 0 0 p 7
+def baseProof : Path Nat 0 0 := refl
+def proofMove : Nat -> Option Nat := fun n =>
+  map (fun (w : AddFits n 1) => usePath (evidence n w)) (addFits n 1)
+def proofSymm : Nat -> Option Nat := fun n =>
+  map (fun (w : AddFits n 1) => usePath (sym (evidence n w))) (addFits n 1)
+def proofTrans : Nat -> Option Nat := fun n =>
+  map (fun (w : AddFits n 1) => usePath (trans Nat 0 0 0 baseProof (evidence n w))) (addFits n 1)
+def proofCong : Nat -> Option Nat := fun n =>
+  map (fun (w : AddFits n 1) => usePath (cong (fun (x : Nat) => x) (evidence n w))) (addFits n 1)
+
+def proofResult : Nat -> Prod (Option Nat) (Prod (Option Nat) (Prod (Option Nat) (Option Nat))) :=
+  fun n => pair (proofMove n) (pair (proofSymm n) (pair (proofTrans n) (proofCong n)))
+def visible : Path (Prod (Option Nat) (Prod (Option Nat) (Prod (Option Nat) (Option Nat))))
+  (proofResult 2) (pair (some 7) (pair (some 7) (pair (some 7) (some 7)))) := refl
+def demanded : Path (Prod (Option Nat) (Prod (Option Nat) (Prod (Option Nat) (Option Nat))))
+  (proofResult 18446744073709551615) (pair none (pair none (pair none none))) := refl

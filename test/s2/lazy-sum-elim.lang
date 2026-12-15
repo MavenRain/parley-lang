@@ -1,0 +1,4 @@
+def input : Sum Nat Nat := inl (fold (fun (a : Nat) => a) 0 18446744073709551615)
+def selected : Nat := elim (fun (s : Sum Nat Nat) => Nat)
+  (fun (x : Nat) => 5) (fun (y : Nat) => y) input
+def law : Path Nat selected 5 := refl

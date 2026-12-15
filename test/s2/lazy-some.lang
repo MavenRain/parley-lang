@@ -1,0 +1,3 @@
+def payloadOnly : Nat := option 0 (fun (n : Nat) => 42)
+  (some (fold (fun (a : Nat) => a) 0 18446744073709551615))
+def result : Path Nat payloadOnly 42 := refl

@@ -1,0 +1,35 @@
+def unitC : (u : Unit) -> Path Unit unit u :=
+  fun (u : Unit) => elim (fun (v : Unit) => Path Unit unit v) refl u
+
+def witnessEquiv : Equiv (Sigma (x : Nat) Unit) Nat :=
+  pack (fun (s : Sigma (x : Nat) Unit) => witness s)
+    (fun (y : Nat) =>
+      pack (pack (pack y unit) refl)
+        (fun (z : fiber (Sigma (x : Nat) Unit) Nat (fun (s : Sigma (x : Nat) Unit) => witness s) y) =>
+          fun (i : I) =>
+            pack (pack (payload z @ ~i) (unitC (payload (witness z)) @ i))
+              (fun (j : I) => payload z @ (~i \/ j))))
+
+def P : Path (Type 0) (Glue Nat i0 (fun (_ : I) => [ ])) (Sigma (x : Nat) Unit) :=
+  fun (p : I) => Glue Nat p (fun (_ : I) => [ p -> pack (Sigma (x : Nat) Unit) witnessEquiv ])
+
+def g0 : Glue Nat i0 (fun (_ : I) => [ ]) :=
+  glue (fun (_ : I) => [ ]) 0
+
+def u0 : PathP (fun (r2 : I) => P @ r2) g0 (pack 0 unit) :=
+  fun (r2 : I) => glue (fun (_ : I) => [ r2 -> pack 0 unit ]) 0
+
+def u1 : Path (Sigma (x : Nat) Unit) (pack 0 unit) (pack 0 unit) :=
+  refl
+
+def u : PathP (fun (r1 : I) => PathP (fun (r2 : I) => P @ (r1 \/ r2)) (u0 @ r1) (pack 0 unit)) u0 u1 :=
+  fun (r1 : I) => fun (r2 : I) => glue (fun (_ : I) => [ r1 -> pack 0 unit, r2 -> pack 0 unit ]) 0
+
+def b0 : PathP (fun (r2 : I) => Path (P @ r2) (hcomp (P @ r2) i0 (fun (_ : I) => [ ]) (u0 @ r2)) (hcomp (P @ r2) i0 (fun (_ : I) => [ ]) (u0 @ r2))) refl refl :=
+  fun (r2 : I) => refl
+
+def b1 : PathP (fun (r2 : I) => Path (Sigma (x : Nat) Unit) (hcomp (Sigma (x : Nat) Unit) i0 (fun (_ : I) => [ ]) (pack 0 unit)) (hcomp (Sigma (x : Nat) Unit) i0 (fun (_ : I) => [ ]) (pack 0 unit))) refl refl :=
+  fun (r2 : I) => refl
+
+def checkDisj : PathP (fun (r1 : I) => PathP (fun (r2 : I) => Path (P @ (r1 \/ r2)) (hcomp (P @ (r1 \/ r2)) i0 (fun (_ : I) => [ ]) (u @ r1 @ r2)) (hcomp (P @ (r1 \/ r2)) i0 (fun (_ : I) => [ ]) (u @ r1 @ r2))) refl refl) b0 b1 :=
+  fun (r1 : I) => fun (r2 : I) => refl

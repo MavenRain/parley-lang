@@ -1,0 +1,2 @@
+cocell Counter (A : Type 0) := generate (observe : A) (next : Counter A)
+def loop : Counter Nat := next Nat loop

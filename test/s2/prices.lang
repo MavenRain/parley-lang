@@ -1,0 +1,9 @@
+def sumAndProduct : Path (Prod (Option Nat) (Option Nat))
+  (pair (tryAdd 6 7) (tryMul 6 7)) (pair (some 13) (some 42)) := refl
+def large : Path (Prod (Option Nat) Nat)
+  (pair (tryAdd 18446744073709551615 1) (capAdd 18446744073709551615 1))
+  (pair none 18446744073709551615) := refl
+def squareTooLarge : Path (Prod (Option Nat) Nat)
+  (pair (tryMul 4294967296 4294967296) (capMul 4294967296 4294967296))
+  (pair none 18446744073709551615) := refl
+def zeroProduct : Path (Option Nat) (tryMul 0 18446744073709551615) (some 0) := refl

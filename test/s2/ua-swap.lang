@@ -1,0 +1,11 @@
+def Duo : Type 0 := Prod Nat Nat
+def flip : Duo -> Duo := fun p => pair (second p) (first p)
+def exchange : Equiv Duo Duo :=
+  pack flip (fun (y : Duo) =>
+    pack (pack (flip y) refl) (fun (z : fiber Duo Duo flip y) =>
+      fun (i : I) => pack (flip (payload z @ ~i))
+        (fun (j : I) => payload z @ (~i \/ j))))
+def rotate : Duo -> Duo := fun p => transport Duo Duo (ua Duo Duo exchange) p
+def rotated : Nat -> Nat -> Nat := fun x y => first (rotate (pair x y))
+def swapLaw : (x y : Nat) -> Path Duo (rotate (pair x y)) (pair y x) := fun x y => refl
+def twoTurns : (p : Duo) -> Path Duo (rotate (rotate p)) p := fun p => refl

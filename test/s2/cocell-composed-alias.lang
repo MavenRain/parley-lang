@@ -1,0 +1,2 @@
+cocell Stream (A : Type 0) := mkS (hd : A) (tl : Stream A)
+def Composed : Type 0 -> Type 0 := fun (A : Type 0) => Stream (List A)

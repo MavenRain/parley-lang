@@ -23,7 +23,7 @@ void arena_init(Arena *arena, size_t limit_bytes) {
 
 static int arena_grow(Arena *arena, size_t need) {
   size_t size = need > ARENA_CHUNK_BYTES ? need : ARENA_CHUNK_BYTES;
-  if (size > arena->limit_bytes - arena->used_bytes) return 0;
+  if (size > SIZE_MAX - sizeof(ArenaChunk) || size > arena->limit_bytes - arena->used_bytes) return 0;
   ArenaChunk *chunk = calloc(1, sizeof(ArenaChunk) + size);
   if (chunk == NULL) return 0;
   chunk->next = arena->head;
@@ -44,6 +44,7 @@ void *arena_alloc(Arena *arena, size_t size) {
 }
 
 char *arena_strndup(Arena *arena, const char *text, size_t len) {
+  if (len == SIZE_MAX) return NULL;
   char *copy = arena_alloc(arena, len + 1);
   if (copy == NULL) return NULL;
   if (len > 0) memcpy(copy, text, len);
@@ -65,14 +66,29 @@ void diag_init(Diag *diag) {
   memset(diag, 0, sizeof *diag);
 }
 
-int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ...) {
+static int diag_fail_v(Diag *diag, const char *code, const char *def, int line, int col, const char *fmt, va_list args) {
   if (diag->set) return 0;
   diag->set = 1;
   diag->code = code;
+  diag->line = line > 0 ? line : 0;
+  diag->col = col > 0 ? col : 0;
   snprintf(diag->def, sizeof diag->def, "%s", def == NULL ? "-" : def);
+  vsnprintf(diag->msg, sizeof diag->msg, fmt, args);
+  return 0;
+}
+
+int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  vsnprintf(diag->msg, sizeof diag->msg, fmt, args);
+  diag_fail_v(diag, code, def, 0, 0, fmt, args);
+  va_end(args);
+  return 0;
+}
+
+int diag_fail_at(Diag *diag, const char *code, const char *def, int line, int col, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  diag_fail_v(diag, code, def, line, col, fmt, args);
   va_end(args);
   return 0;
 }

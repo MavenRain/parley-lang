@@ -1,0 +1,1 @@
+cell Bad (A : Type 0) := gen (v : A) | take (n : Nat) (k : Fin n -> Bad A)

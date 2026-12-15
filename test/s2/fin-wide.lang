@@ -1,0 +1,11 @@
+def combine : Fin 18446744073709551615 -> Fin 18446744073709551615 -> Nat :=
+  fun i j => finValue 18446744073709551615 (finAdd 18446744073709551615 i j)
+def invert : Fin 18446744073709551615 -> Nat :=
+  fun i => finValue 18446744073709551615 (finNeg 18446744073709551615 i)
+def endpoints : Path (Prod Nat (Prod Nat Nat))
+  (pair (combine 18446744073709551614 18446744073709551614)
+    (pair (combine 18446744073709551614 1) (combine 0 18446744073709551614)))
+  (pair 18446744073709551613 (pair 0 18446744073709551614)) := refl
+def negative : Path (Prod Nat (Prod Nat Nat))
+  (pair (invert 0) (pair (invert 1) (invert 18446744073709551614)))
+  (pair 0 (pair 18446744073709551614 1)) := refl

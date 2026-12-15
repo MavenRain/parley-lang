@@ -1,0 +1,2 @@
+cell Ticket : Nat -> Type 0 := issued (number : Nat) : Ticket number
+def bad : Ticket 0 := issued 1

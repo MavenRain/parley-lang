@@ -1,0 +1,6 @@
+cell Bad :=
+  c0
+| c1 (x : Bad) (i : I) [
+    ~i -> elim (fun (z : Bad) => Bad) c0 c0 x,
+    i -> c0
+  ]

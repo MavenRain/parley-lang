@@ -1,0 +1,6 @@
+cell Chain (A : Type 0) := inject (leaf : A) | step (previous : Chain A)
+def ChainOf : Type 0 -> Type 0 := fun A => Chain A
+def Id : Type 0 -> Type 0 := fun A => A
+def result : ChainOf (Id Nat) := inject Nat 23
+def computed : Nat := fold (fun (n : Nat) => n) (fun (n : Nat) => n) result
+def good : Path Nat computed 23 := refl

@@ -1,0 +1,2 @@
+cell Segment := low | high | span (i : I) [ ~i -> low, i -> high ]
+def bad : Segment -> Nat := fun s => fold 0 1 (fun (i : I) => 0) s

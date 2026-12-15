@@ -1,0 +1,2 @@
+def bad : PathP (fun (i : I) => Glue Nat (~i \/ i) (fun (_ : I) => [ ~i -> pack Nat (idEquiv Nat), i -> pack Nat (idEquiv Nat) ])) 0 0 :=
+  fun (i : I) => glue (fun (_ : I) => [ ~i -> 0, i -> 0 ]) 1

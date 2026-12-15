@@ -1,0 +1,2 @@
+cell Gate := inGate | outGate | across (i : I) [ ~i -> inGate, i -> outGate ]
+def bad : Gate -> Nat := fun g => elim (fun (z : Gate) => Nat) 23 19 (fun (i : I) => 23) g

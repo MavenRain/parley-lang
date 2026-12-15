@@ -3,7 +3,7 @@ def price : Nat := 1200
 def both : Prod Nat Flag := pair price flagYes
 def left : Nat := first both
 def right : Flag := second both
-def size : (n : Nat) -> Nat := fun (n : Nat) => natAdd n 1
+def size : (n : Nat) -> Nat := fun (n : Nat) => capAdd n 1
 def count : (n : Nat) -> Nat := fun (n : Nat) => n
 def choice : Sum Nat Nat := inr 5
 def picked : Nat := either size count choice

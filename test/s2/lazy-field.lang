@@ -1,0 +1,2 @@
+def readFirst : Nat := first (pair 42 (fold (fun (n : Nat) => natSub n 1) 1 18446744073709551615))
+def correct : Path Nat readFirst 42 := refl

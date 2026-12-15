@@ -1,0 +1,23 @@
+def unitC : (u : Unit) -> Path Unit unit u :=
+  fun (u : Unit) => elim (fun (v : Unit) => Path Unit unit v) refl u
+
+def witnessEquiv : Equiv (Sigma (x : Flag) Unit) Flag :=
+  pack (fun (s : Sigma (x : Flag) Unit) => witness s)
+    (fun (y : Flag) =>
+      pack (pack (pack y unit) refl)
+        (fun (z : fiber (Sigma (x : Flag) Unit) Flag (fun (s : Sigma (x : Flag) Unit) => witness s) y) =>
+          fun (i : I) =>
+            pack (pack (payload z @ ~i) (unitC (payload (witness z)) @ i))
+              (fun (j : I) => payload z @ (~i \/ j))))
+
+def ty : Path (Type 0) Flag (Sigma (x : Flag) Unit) :=
+  fun (r : I) =>
+    Glue Flag (~r \/ r)
+      (fun (_ : I) => [ ~r -> pack Flag (idEquiv Flag), r -> pack (Sigma (x : Flag) Unit) witnessEquiv ])
+
+def base : PathP (fun (r : I) => ty @ r) flagYes (pack flagYes unit) :=
+  fun (r : I) =>
+    glue (fun (_ : I) => [ ~r -> flagYes, r -> pack flagYes unit ]) flagYes
+
+def checkHcomp : PathP (fun (r : I) => Path (ty @ r) (hcomp (ty @ r) (~r) (fun (_ : I) => [ ~r -> flagYes ]) (base @ r)) (hcomp (ty @ r) (~r) (fun (_ : I) => [ ~r -> flagYes ]) (base @ r))) refl refl :=
+  fun (r : I) => refl

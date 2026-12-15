@@ -1,5 +1,8 @@
 # Type formers
 
+This is the upstream template reference. For parley-lang at S2 see
+[the local Wasm matrix](tcc-wasm.md) and [kernel rules](../docs/KERNEL.md).
+
 This file specifies the type formers of each language that starts from this
 template. The specification does not depend on a host. A language has these
 formers and no others. A language adds its core types and core operations

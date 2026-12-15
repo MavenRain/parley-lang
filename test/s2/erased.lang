@@ -1,0 +1,4 @@
+def erased : (x : Nat) -> Path Nat 0 0 := fun x =>
+  option refl (fun (w : AddFits x 1) => flagIf (natEq (natAdd x 1 w) 0) refl refl) (addFits x 1)
+def afterErasure : Nat -> Nat := fun x => transp (fun (i : I) => Nat) i0 (erased x @ i1)
+def correct : (n : Nat) -> Path Nat (afterErasure n) 0 := fun n => refl

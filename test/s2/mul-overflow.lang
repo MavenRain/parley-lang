@@ -1,0 +1,1 @@
+def bad : Nat := natMul 4294967296 4294967296 fits

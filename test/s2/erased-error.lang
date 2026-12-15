@@ -1,0 +1,2 @@
+def evidence : Path Nat 0 0 := flagIf (natEq (natAdd 18446744073709551615 1 fits) 0) refl refl
+def bad : Nat := evidence @ i0

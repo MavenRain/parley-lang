@@ -1,0 +1,1 @@
+def wrong : Path (Prod Nat Nat) (pair (natSub 9 2) (natMul 7 6 fits)) (pair 7 43) := refl

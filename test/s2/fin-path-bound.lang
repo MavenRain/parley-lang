@@ -1,0 +1,6 @@
+def finPath : (n : Nat) -> (p : Path Nat 3 n) -> Path Nat 0 0 :=
+  fun (n : Nat) (p : Path Nat 3 n) => fun (i : I) =>
+    hcomp Nat (~i) (fun (j : I) => [ ~i -> finValue (p @ i) 0 ]) 0
+
+def finPathRefl : (n : Nat) -> (p : Path Nat 3 n) -> Path (Path Nat 0 0) (finPath n p) (finPath n p) :=
+  fun (n : Nat) (p : Path Nat 3 n) => refl

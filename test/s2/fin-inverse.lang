@@ -1,0 +1,4 @@
+def inverse : Fin 7 -> Nat := fun i => finValue 7 (finAdd 7 (finNeg 7 i) i)
+def cancel : (i : Fin 7) -> Path Nat (inverse i) 0 := fun i => refl
+def single : Fin 1 -> Nat := fun i => finValue 1 (finNeg 1 (finAdd 1 i i))
+def singleton : (i : Fin 1) -> Path Nat (single i) 0 := fun i => refl

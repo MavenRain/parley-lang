@@ -1,4 +1,4 @@
-/* The langc command line. SHARED by the tcc kits.
+/* The parley-lang command line.
    Exit 0: ok. Exit 1: the program is refused. Exit 2: usage or IO. */
 #include <stdio.h>
 #include <string.h>
@@ -108,29 +108,56 @@ static int read_source(Arena *arena, const char *path, char **out, size_t *len, 
   return 1;
 }
 
-/* Lowers the entries, then runs the ir, abi or build command. */
+static int flush_stdout(Diag *diag) {
+  if (fflush(stdout) == 0 && !ferror(stdout)) return 0;
+  return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
+}
+
+/* Evaluation and emission use the same admission check. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
   FILE *out;
   size_t i;
   int ok = 1;
   if (!lower_program(machine, &prog)) return 1;
+  for (i = 0; i < prog.func_count; i++) {
+    IrBudget max;
+    const char *failure = ir_verify(&prog.funcs[i], &max);
+    if (failure) {
+      diag_fail(diag, failure, prog.funcs[i].name, "cannot prove this entry safe for every input");
+      return 1;
+    }
+  }
+  machine->fuel = EVAL_FUEL_STEPS;
   switch (opt->command) {
     case CMD_IR:
       ir_print(&prog, stdout);
-      return 0;
+      return flush_stdout(diag);
     case CMD_ABI:
       for (i = 0; i < prog.func_count && ok; i++) ok = target_abi_line(&prog.funcs[i], stdout, stderr);
-      return ok ? 0 : 1;
+      if (fflush(stdout) != 0 || ferror(stdout)) return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
+      if (!ok) return diag_fail(diag, "WASM_ABI", NULL, "cannot format ABI signature") + 1;
+      return 0;
     case CMD_CHECK:
+      if (puts("ok") == EOF) return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
+      return flush_stdout(diag);
     case CMD_EVAL:
+      return eval_command(machine, &prog, opt->entry, opt->args, opt->arg_count, stdout);
     case CMD_BUILD:
       break;
   }
   out = fopen(opt->out_path, "wb");
-  if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
+  if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 2;
   ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
-  return fclose(out) == 0 && ok ? 0 : 1;
+  {
+    int write_err = ferror(out);
+    int close_err = fclose(out) != 0;
+    if (write_err || close_err) {
+      if (ok) diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path);
+      return 2;
+    }
+  }
+  return ok ? 0 : 1;
 }
 
 static int run(const Options *opt, Arena *arena, Diag *diag) {
@@ -141,17 +168,6 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (!front_load(arena, opt->prog_path, text, len, &decls, diag)) return 1;
   Machine machine;
   if (!check_program(arena, &decls, &machine, diag)) return 1;
-  switch (opt->command) {
-    case CMD_CHECK:
-      puts("ok");
-      return 0;
-    case CMD_EVAL:
-      return eval_command(&machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
-    case CMD_IR:
-    case CMD_ABI:
-    case CMD_BUILD:
-      break;
-  }
   return run_target(opt, &machine, diag);
 }
 

@@ -1,0 +1,4 @@
+def bound : Fin 2 -> Nat := fun k => flagIf (natEq (finValue 2 k) 0) 2 3
+def finCaseBound : (k : Fin 2) -> Nat := fun k => finValue (bound k) 0
+def finAddBound : (k : Fin 2) -> Nat := fun k => finValue (natAdd (finValue 2 k) 1 fits) 0
+def eqAdd : Path (Fin 2 -> Nat) finAddBound finAddBound := refl

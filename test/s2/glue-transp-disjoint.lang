@@ -1,0 +1,23 @@
+def unitC : (u : Unit) -> Path Unit unit u :=
+  fun (u : Unit) => elim (fun (v : Unit) => Path Unit unit v) refl u
+
+def fstEquiv : Equiv (Prod Flag Unit) Flag :=
+  pack (fun (p : Prod Flag Unit) => first p)
+    (fun (y : Flag) =>
+      pack (pack (pair y unit) refl)
+        (fun (z : fiber (Prod Flag Unit) Flag (fun (p : Prod Flag Unit) => first p) y) =>
+          fun (i : I) =>
+            pack (pair (payload z @ ~i) (unitC (second (witness z)) @ i))
+              (fun (j : I) => payload z @ (~i \/ j))))
+
+def glueLine : Path (Type 0) Flag (Prod Flag Unit) :=
+  fun (r : I) =>
+    Glue Flag (~r \/ r)
+      (fun (_ : I) => [ ~r -> pack Flag (idEquiv Flag), r -> pack (Prod Flag Unit) fstEquiv ])
+
+def glueVal : PathP (fun (r : I) => glueLine @ r) flagYes (pair flagYes unit) :=
+  fun (r : I) =>
+    glue (fun (_ : I) => [ ~r -> flagYes, r -> pair flagYes unit ]) flagYes
+
+def checkTransp : PathP (fun (r : I) => Path (glueLine @ r) (transp (fun (_ : I) => glueLine @ r) i0 (glueVal @ r)) (transp (fun (_ : I) => glueLine @ r) i0 (glueVal @ r))) refl refl :=
+  fun (r : I) => refl

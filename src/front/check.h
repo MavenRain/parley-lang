@@ -1,18 +1,20 @@
-/* The type checker, the refusals R1-R4 and the eval command. SHARED by the
-   tcc kits. */
+/* The checker and evaluator interface for the scalar target. */
 #ifndef LANG_FRONT_CHECK_H
 #define LANG_FRONT_CHECK_H
 
 #include "front/core.h"
+#include "ir.h"
 
-#define ENTRY_PARAMS_MAX 16u
+#define ENTRY_PARAMS_MAX IR_MAX_ARGS
 
-/* An entry: a program definition of type Nat, Flag, or a function of Nat and
-   Flag arguments to a Nat or Flag result. */
+/* The fixed S2 ABI. A zero bound denotes unrestricted Nat. Fin 0 and
+   non-literal bounds have no host encoding. */
 typedef struct {
   uint32_t param_count;
   int param_flag[ENTRY_PARAMS_MAX];
+  uint64_t bound[ENTRY_PARAMS_MAX];
   int result_flag;
+  int optional;
 } Entry;
 
 /* Checks the domain declarations, then the program, into M. Returns 1, or 0
@@ -20,8 +22,11 @@ typedef struct {
 int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag);
 /* Returns 1 when TYPE is the type of an entry. */
 int entry_of(Machine *m, const Value *type, Entry *out);
+int entry_eval(Machine *m, uint32_t d, const Entry *e, const uint64_t *args,
+               uint64_t *value, int *present);
 /* Evaluates the definition NAME on ARGS and prints the result. Returns 0, 1
-   after a diagnostic, or 2 after an EVAL_ARGS diagnostic. */
-int eval_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *out, FILE *err);
+   after a diagnostic, or 2 after an EVAL_ARGS or IO diagnostic. */
+int eval_command(Machine *m, const IrProgram *prog, const char *name, char *const *args,
+                 int arg_count, FILE *out);
 
 #endif

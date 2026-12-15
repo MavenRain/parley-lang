@@ -1,0 +1,2 @@
+cell IndexedType : Prod (Type 0) Unit -> Type 0 :=
+  mkI (p : Prod (Type 0) Unit) (x : first p) : IndexedType p

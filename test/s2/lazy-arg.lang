@@ -1,0 +1,3 @@
+def keepOne : Nat -> Nat -> Nat := fun x y => x
+def kept : Nat -> Nat := fun n => keepOne 42 (fold (fun (a : Nat) => a) 0 n)
+def law : (n : Nat) -> Path Nat (kept n) 42 := fun n => refl

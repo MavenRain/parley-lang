@@ -1,0 +1,2 @@
+def bad : Flag -> Nat := fun f =>
+  second (flagIf f (pair 0 1) (pair 0 (natMul 4294967296 4294967296 fits)))

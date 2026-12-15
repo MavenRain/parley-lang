@@ -1,0 +1,1 @@
+def hidden : Type 0 -> Type 0 := fun A => Option (A -> Nat)

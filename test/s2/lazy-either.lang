@@ -1,0 +1,3 @@
+def ignoreRight : Sum Nat Nat := inr (fold (fun (a : Nat) => a) 0 18446744073709551615)
+def picked : Nat := either (fun (x : Nat) => x) (fun (x : Nat) => 23) ignoreRight
+def result : Path Nat picked 23 := refl

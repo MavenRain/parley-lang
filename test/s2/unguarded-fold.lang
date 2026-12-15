@@ -1,0 +1,1 @@
+def tooMany : Nat -> Nat := fun n => fold (fun (x : Nat) => natSub x 1) 42 n

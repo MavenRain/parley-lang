@@ -1,0 +1,5 @@
+cell Step (A : Type 0) := endS (obs : A) | choose (branches : Flag -> Step A)
+def valueOf : Step Nat -> Nat := fun x =>
+  fold (fun (n : Nat) => n) (fun (r : Flag -> Nat) => r flagYes) x
+def bad : Flag -> Nat := fun f =>
+  valueOf (flagIf f (choose Nat (fun (b : Flag) => endS Nat (flagIf b 1 2))) (endS Nat 0))

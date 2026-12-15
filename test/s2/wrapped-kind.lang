@@ -1,0 +1,2 @@
+def Kind : Type 1 := Prod (Type 0 -> Type 0) Unit
+def bypass : (f : Kind) -> first f Nat -> first f Nat := fun f x => x

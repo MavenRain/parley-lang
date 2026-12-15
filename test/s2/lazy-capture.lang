@@ -1,0 +1,3 @@
+def incoming : Unit -> Option Nat := fun u => some (fold (fun (a : Nat) => a) 0 18446744073709551615)
+def select : Nat -> Nat := fun n => option 0 (fun (x : Nat) => n) (incoming unit)
+def law : (n : Nat) -> Path Nat (select n) n := fun n => refl

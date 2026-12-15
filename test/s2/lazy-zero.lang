@@ -1,0 +1,4 @@
+def empty : Nat := fold (fun (n : Nat) => n) 7 0
+def step : Nat -> Nat := fun k =>
+  fold (fun (n : Nat) => k) (fold (fun (a : Nat) => a) 0 18446744073709551615) 1
+def picked : (n : Nat) -> Path (Prod Nat Nat) (pair empty (step n)) (pair 7 n) := fun n => refl

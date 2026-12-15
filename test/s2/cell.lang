@@ -1,0 +1,1 @@
+cell Bad (A : Type 0) := inj (pt : A) | again (recur : Bad A -> Bad A)

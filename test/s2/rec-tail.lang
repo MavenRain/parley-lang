@@ -1,0 +1,2 @@
+cocell Stream (A : Type 0) := generate (observe : A) (later : Stream A)
+def unbounded : Stream Nat -> Nat := fun s => unbounded (later Nat s)

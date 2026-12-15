@@ -1,0 +1,2 @@
+def emptyNats : List Nat := nil
+def load : Nat -> Nat := fun n => fold (fun (x acc : Nat) => x) 0 (fold (fun (xs : List Nat) => cons 1 xs) emptyNats n)

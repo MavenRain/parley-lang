@@ -1,0 +1,2 @@
+cocell Sneaky (A : Type 1) :=
+  mkS (obs : A) (step : (Type 0 -> Type 0) -> Sneaky A)

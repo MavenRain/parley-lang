@@ -1,0 +1,2 @@
+def all : (i : Fin 4097) -> Path Nat (finValue 4097 (finAdd 4097 (finNeg 4097 i) i)) 0 :=
+  fun i => refl

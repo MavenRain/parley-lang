@@ -1,0 +1,2 @@
+def bad : (p : Path (Type 0) Nat Flag) -> Flag :=
+  fun p => transp (fun (i : I) => p @ i) i1 0

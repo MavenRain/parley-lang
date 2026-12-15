@@ -1,0 +1,3 @@
+def hidden : Prod Nat Nat := pair 42 (fold (fun (a : Nat) => a) 0 18446744073709551615)
+def selected : Nat := first hidden
+def law : Path Nat selected 42 := refl

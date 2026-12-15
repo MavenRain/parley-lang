@@ -1,0 +1,1 @@
+def bad : Nat := hcomp Nat i1 (fun (i : I) => [ i1 -> 7 ]) 6

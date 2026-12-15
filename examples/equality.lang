@@ -1,9 +1,15 @@
 -- Formers F12 and F13: equality, transport and congruence.
 def price : Nat := 1200
 def cost : Nat := 1200
-def same : Eq Nat price cost := refl
-def back : Eq Nat cost price := symm same
-def round : Eq Nat price price := trans same back
+def same : Path Nat price cost := refl
+def back : Path Nat cost price := sym same
+def round : Path Nat price price := trans Nat price cost price same back
 def moved : (P : (n : Nat) -> Type 0) -> (u : P price) -> P cost :=
-  fun (P : (n : Nat) -> Type 0) (u : P price) => transport P same u
-def bumped : Eq Nat (natAdd price 1) (natAdd cost 1) := cong (fun (n : Nat) => natAdd n 1) same
+  fun (P : (n : Nat) -> Type 0) (u : P price) => subst Nat P price cost same u
+def bumped : Path Nat (capAdd price 1) (capAdd cost 1) := cong (fun (n : Nat) => capAdd n 1) same
+
+-- Instantiate the open transport at a constant and an indexed family.
+def movedNat : Nat -> Nat := fun n => moved (fun (k : Nat) => Nat) n
+def movedCost : Nat -> Nat := fun n => lotPrice (moved (fun (k : Nat) => Lot k) (makeLot price n))
+def transports : (n : Nat) -> Path (Prod Nat Nat)
+  (pair (movedNat n) (movedCost n)) (pair n n) := fun n => refl

@@ -1,0 +1,2 @@
+def ok : AddFits 0 1 := fits
+def bad : Nat := natAdd 18446744073709551615 1 ok

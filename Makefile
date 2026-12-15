@@ -1,12 +1,16 @@
-# Builds the tcc-wasm kit with TinyCC. See README.md.
+# Builds parley-lang with TinyCC. See README.md.
 TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
-FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c
-TARGET = src/wasm.c
+FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/entry.c src/front/lower.c
+TARGET = src/verify.c src/interpret.c src/wasm.c src/scan.c
+SAFETY_TOOL = test/safetytool.c src/front/base.c $(TARGET)
 SRC = src/main.c $(FRONT) $(TARGET)
-FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
+KERNEL = $(filter-out src/front/front.c src/front/lower.c src/front/entry.c,$(FRONT))
+FRONT_TOOL = test/fronttool.c $(KERNEL)
+PATH_TOOL = test/pathtool.c $(KERNEL)
+GATE = test/gate.c $(KERNEL) src/front/front.c src/front/entry.c src/verify.c src/interpret.c build/domain.c
 HEADERS = $(wildcard src/*.h src/front/*.h)
 
 NODE = /opt/homebrew/bin/node
@@ -22,7 +26,7 @@ OPENSSL ?= /opt/homebrew/opt/openssl
 .PHONY: build check check-clang check-clang-sqlite clean probes probe-jspi probe-sqlite verify-sqlite probe-hash
 .DELETE_ON_ERROR:
 
-build: build/langc build/fronttool
+build: build/langc build/fronttool build/pathtool build/safetytool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -35,9 +39,24 @@ build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/fronttool $(FRONT_TOOL)
 
+build/pathtool: $(PATH_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(PATH_TOOL)
+
+build/safetytool: $(SAFETY_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(SAFETY_TOOL)
+
+build/gate: $(GATE) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(GATE)
+
 check-clang: build/domain.c check-clang-sqlite
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
+	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
+	$(CC) $(CLANG_FLAGS) $(SAFETY_TOOL)
+	$(CC) $(CLANG_FLAGS) test/gate.c
 
 build/probe/jspi.wasm: probe/jspi.wat
 	mkdir -p build/probe
@@ -78,10 +97,10 @@ probe-hash: probe/hash-speed.c
 
 probes: probe-jspi probe-sqlite
 
-check: build/langc build/fronttool check-clang probes
-	sh test/gate.sh
-	sh test/review.sh
+check: build build/gate check-clang probes
 	build/fronttool
+	build/pathtool
+	env DENO_NO_UPDATE_CHECK=1 build/gate
 
 clean:
 	rm -rf build

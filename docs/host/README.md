@@ -1,5 +1,8 @@
 # TinyCC Wasm host kit
 
+Historical upstream reference for S1. For the current commands, safety
+rules and ABI see [AGENTS](../../AGENTS.md) and [KERNEL](../KERNEL.md).
+
 This kit compiles a small typed language to a WebAssembly MVP module.
 One C99 program, `build/langc`, holds the parser, the checker, the
 evaluator, the lowering to a first-order IR and the Wasm writer.

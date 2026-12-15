@@ -1,0 +1,2 @@
+def priceOnly : Nat -> Nat := fun n => itemPrice (makeItem red 42 (fold (fun (a : Nat) => a) 0 n))
+def law : (n : Nat) -> Path Nat (priceOnly n) 42 := fun n => refl

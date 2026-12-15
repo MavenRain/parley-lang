@@ -1,0 +1,4 @@
+def keepBase : Nat -> Nat := fun n =>
+  fold (fun (x rest : Nat) => rest) n
+    (cons (fold (fun (a : Nat) => a) 0 18446744073709551615) nil)
+def law : (n : Nat) -> Path Nat (keepBase n) n := fun n => refl

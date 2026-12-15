@@ -1,0 +1,5 @@
+def projected : Flag -> Nat -> Nat := fun f n =>
+  first (flagIf f (pair n (tryAdd n 1)) (pair 17 (tryMul n n)))
+def both : Path (Prod Nat Nat)
+  (pair (projected flagYes 18446744073709551615) (projected flagNo 4294967296))
+  (pair 18446744073709551615 17) := refl

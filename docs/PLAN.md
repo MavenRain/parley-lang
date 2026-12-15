@@ -4,7 +4,8 @@
 records the user's S1 decisions. Sections 2 to 9 specify the work to do.
 See [SPEC](../SPEC.md) for the contract, [CORPUS](CORPUS.md) for the
 survey and [CAPABILITY](../probe/CAPABILITY.md) for measured limits.
-At S1 only the kit sample and probes run.
+S1 covered the kit sample and probes. [KERNEL](KERNEL.md) describes
+the S2 port and the E-1 and E-2 checks on scalar entries.
 
 ## 1. Rulings
 
@@ -82,7 +83,7 @@ only supplies the pin and the starting point for the S1 probe.
 
 A program must handle every possible observation. Provider and host failures
 are data. These obligations apply to the checker, writer, evaluator,
-fixed launcher and adapters. They remain work for the slices below.
+fixed launcher and adapters. [STATUS](STATUS.md) maps them to slices.
 
 | ID | Hazard | Required behavior |
 |---|---|---|

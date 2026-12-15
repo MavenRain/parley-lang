@@ -1,0 +1,1 @@
+def bad : (i : Fin 2) -> Path Nat (finValue 2 i) 0 := fun i => refl

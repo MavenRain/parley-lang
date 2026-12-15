@@ -1,0 +1,2 @@
+def Kind : Type 1 := Type 0 -> Type 0
+def bad : (f : Kind) -> f Nat -> f Nat := fun f x => x

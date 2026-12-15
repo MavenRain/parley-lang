@@ -1,0 +1,8 @@
+cell Seg :=
+  across (i : I) [ ~i -> lo, i -> hi ]
+| lo
+| hi
+
+def toNat : Seg -> Nat := fun s => fold (fun (i : I) => 0) 0 0 s
+def elimSeg : (s : Seg) -> Nat := fun s => elim (fun (_ : Seg) => Nat) (fun (i : I) => 0) 0 0 s
+def lawSeg : Path Nat (toNat (across i0)) (elimSeg (across i1)) := refl

@@ -1,4 +1,4 @@
-/* Arena allocation and the diagnostic sink. SHARED by the tcc kits. */
+/* Arena allocation and the diagnostic sink. */
 #ifndef LANG_FRONT_BASE_H
 #define LANG_FRONT_BASE_H
 
@@ -27,12 +27,16 @@ typedef struct {
   const char *code;
   char def[64];
   char msg[512];
+  int line; /* 1-based source line, or 0 when unset */
+  int col;  /* 1-based source column, or 0 when unset */
 } Diag;
 
 void diag_init(Diag *diag);
 /* Records the failure and returns 0, so a caller can write
    `return diag_fail(...)`. DEF is NULL when no definition applies. */
 int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ...);
+/* Records the failure at 1-based (LINE, COL) (0 when unset) and returns 0. */
+int diag_fail_at(Diag *diag, const char *code, const char *def, int line, int col, const char *fmt, ...);
 /* Prints `langc: CODE: DEF: message`. */
 void diag_print(const Diag *diag, FILE *out);
 

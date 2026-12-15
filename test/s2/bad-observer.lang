@@ -1,0 +1,1 @@
+cocell Absent (A : Type 0) := start (firstView : A) (secondView : A) (laterView : Absent A)

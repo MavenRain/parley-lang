@@ -5,7 +5,6 @@ wasm-validate --version: 1.0.39
 wasm-objdump --version: 1.0.39
 The gate uses node, wasm-validate and wasm-objdump from /opt/homebrew/bin.
 cc --version: Apple clang version 21.0.0 (clang-2100.0.123.102)
-rg --version: ripgrep 15.1.0 (/Users/oobi/.cargo/bin/rg, used by test/gate.sh)
 Upstream lang-template kit validation: make -C hosts/tcc-wasm check GREEN on 2026-10-08.
 
 S1 offline probes (2026-12-13)
@@ -19,5 +18,7 @@ SQLite flags in Makefile (SQLITE_FLAGS), from errand-lang
 8de8edd5ee4ea5e2f581be0a189ab23283ce5e56.
 Optional hash timing, OpenSSL 4.1.0 via /opt/homebrew/opt/openssl.
 Port source for S2 and later, errand-lang 6e2f63ef95ab55cdcb1518089db327af6e8160a0.
+Source tree 921783a06b5ea5deeef700260e11a97076ee885f. See docs/KERNEL.md.
 Definition keys use SHA-384. See probe/CAPABILITY.md for the comparison.
-Validation: make check GREEN on 2026-12-13 (repository root).
+Offline S1 and S2 validation on 2026-12-13. Run make check at the
+repository root. See docs/VALIDATION.md for the two acceptance criteria.

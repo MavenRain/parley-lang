@@ -1,0 +1,2 @@
+def select : Flag -> Nat := fun f => fold 2 3 5 (flagIf f green blue)
+def arms : Path (Prod Nat Nat) (pair (select flagYes) (select flagNo)) (pair 3 5) := refl

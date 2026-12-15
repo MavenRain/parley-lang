@@ -1,0 +1,7 @@
+def tr : Prod Nat Nat -> Prod Nat Nat := fun p => transp (fun (_ : I) => Prod Nat Nat) i0 p
+def trCong : (x : Prod Nat Nat) -> Path (Prod Nat Nat) (tr x) (tr (pair (first x) (second x))) := fun x => refl
+
+def hc : Prod Nat Nat -> Prod Nat Nat := fun p => hcomp (Prod Nat Nat) i0 (fun (_ : I) => []) p
+def hcCong : (x : Prod Nat Nat) -> Path (Prod Nat Nat) (hc x) (hc (pair (first x) (second x))) := fun x => refl
+
+def unfoldCong : (x : Prod Nat Nat) -> Path (List Nat) (unfold (fun (_ : Nat) => some x) 1 0) (unfold (fun (_ : Nat) => some (pair (first x) (second x))) 1 0) := fun x => refl

@@ -1,10 +1,11 @@
 # parley-lang specification
 
-S1 contract, 2026-12-13. The [design](design/DESIGN.md) gives the
+The [design](design/DESIGN.md) gives the
 requirements. [PLAN section 1](docs/PLAN.md#1-rulings) records the
 user's 16 answers and the pinned port source. The requirements below
-describe the intended language. Only the kit sample and the S1 probes
-run today. [CAPABILITY](probe/CAPABILITY.md) separates measurements
+describe the intended language. S2 runs the [kernel and scalar
+target](docs/KERNEL.md) and the S1 offline probes.
+[CAPABILITY](probe/CAPABILITY.md) separates measurements
 from documented features and open checks.
 
 ## 1. Purpose
@@ -36,13 +37,13 @@ declaration. A selected executable entry must have the B8 `Entry` type
 in section 5, carrying its static `InputLimits` and finite resource
 contract. A batch of library definitions may have no entry.
 
-For the kit, reject program `family` declarations, `axiom`,
+In S2, reject program `family` declarations, `axiom`,
 `def rec`, direct or mutual recursion, forward references, duplicate or
 reserved names, shadowing of core or domain names, unresolved names,
 arity and type errors, unsupported universe levels and invalid literals.
 The embedded sample domain is host input. It cannot be supplied by a
-program. In the port admit only checked cell and cocell declarations
-under R3. Keep all other general data declarations, postulates, general
+program. The checker admits `cell` and `cocell` declarations under R3.
+Keep all other general data declarations, postulates, general
 recursion, partial matches, arbitrary host calls, unsafe casts, free
 session handles and unbounded entries out. No source form injects code
 into the adapter. An unsupported lowering is a compile-time refusal.
@@ -113,16 +114,16 @@ embed arbitrary negative recursion. A continuation in a task operation
 has a fixed response domain and a checked, total task as codomain.
 Unsupported formation gives `REFUSE_CELL`.
 
-| Former | S1 host evidence | Consequence and open item |
+| Former | S2 evidence | Limit |
 |---|---|---|
-| F5 to F8 | Kit carriers only. Nat-limited List unfold. A closed tree can normalize, but a branching runtime tree gives `REFUSE_RUNTIME_TREE`. | Task is new. Lower finite operations to a bounded work table or refuse. O1, O4 |
-| F9 and F10 | First-order lowering. A function needing a runtime closure gives `REFUSE_RUNTIME_CLOSURE`. Dependent Pi tested over Type 0 and Nat. | Represent the finite set of continuations by checked tags and bounded environments. Reject any unproved case. O1, O4 |
-| F11 to F13 | Sigma projections and eta, equality, transport and congruence check in the sample. | Port computational paths, composition, transport and Glue. Test endpoints and erasure. O1 |
-| F14 | Type 0 and Type 1 without cumulativity in the kit | Do not assume more universes in the port. O1 |
-| F15 | Partial. A domain family may take parameters, including a Nat index. Programs cannot declare it. | Require checked cell and cocell formation and safe erasure of indexed evidence. O1 |
+| F5 to F8 | Sample carriers, structural folds, finite walks and bounded List unfold. Closed branching trees can normalize. | The target refuses runtime trees and loops without a finite proof. Task is future work under O4. |
+| F9 and F10 | Functions and dependent motives compute in the checker. Direct continuations can specialize. | The target refuses runtime closures. Task needs bounded continuations under O4. |
+| F11 to F13 | Sigma projections and eta, computational paths, transport, composition and Glue. | Check endpoints and overlaps before erasure. Refuse residual higher operations. |
+| F14 | Type 0 and Type 1 without cumulativity. | No higher source level. |
+| F15 | Indexed cells, labelled cocells, finite arithmetic and indexed evidence. | Check parameter uniformity and index conversion. Retain live data and safety conditions. |
 
-F1 to F4 have no new host deviation. None of the S1 results proves
-that an arbitrary dependent program lowers safely.
+F1 to F4 keep their sample operations. The S2 safety proof applies to
+each admitted scalar entry. Library terms may have no scalar ABI.
 
 ## 4. Structures
 
@@ -385,10 +386,10 @@ after emission. Refuse unchecked tables, forbidden opcodes, unproved
 traps or unexpected imports and exports. Wasm validation alone cannot
 establish R1. An unused arm of a conditional must not force a failing
 computation. Check the effect of erasing a proof on its demanded values.
-The kit tracks lazy trap flags through lowering. S2 must show that no
-reachable operation can force a trap. Include overflow in a projection,
-an invalid Flag input and allocation beyond capacity in negative tests.
-An invalid host argument must be refused before reaching an export.
+S2 tracks demand through lowering. The verifier must discharge every
+reachable demand at the entry boundary. The [gate](docs/VALIDATION.md)
+includes projection, invalid Flag and allocation tests. The fixed test
+host must reject invalid input before calling any export.
 
 Before any prompt, check both JSPI functions, input and output bounds,
 resource reservations, requested permissions and provider availability.
@@ -435,8 +436,9 @@ kit's Wasm writer. Apply this project's specification to every port.
 - **Probe-forced.** ACP negotiated a session. Codex completed one
   read-only turn. Pi constructed an isolated session. The ACP and Pi
   live checks remain blocked. The S1 prompt allowance has ended.
-- **Probe-forced.** The kit still accepts a program whose addition
-  overflows in both eval and Wasm. S2 must close this gap. For each
+- **Probe-forced.** The S1 kit accepted an addition that trapped in
+  both eval and Wasm. S2 rejects unchecked addition and the sample
+  returns `none` when the sum does not fit. For each
   E-1 to E-11 obligation in [PLAN](docs/PLAN.md), require a refusal or
   a typed outcome, plus negative cases. Cross-check the evaluator and
   the emitted module on identical bounded schedules before live use.
@@ -462,7 +464,7 @@ remains. The implementation choices below still need verification.
 
 | ID | Issue | What closes it |
 |---|---|---|
-| O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 validates computational paths, formation and erasure. Test valid examples and mutants for each trap, unsafe closure and tree. Require an emitted-module scan and no admitted overflow. |
+| O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) with computational paths, formation, erasure, refusals and an emitted-module scan. Recheck these obligations for each extension. |
 | O2 | Key format, speed and security assumptions | S3 fixes the canonical version, test vectors and collision refusal. Retime SHA-384 on real definitions and graph changes. Revisit the selection before freezing if the workload, security target or leader changes. |
 | O3 | Reusing type checks in a dependent graph | S3 records dependencies on conversions as well as explicit calls. Test equal-type substitution that changes a proof, a shifted inference, a stale reader, a failed transaction and graph repair. After export and reimport compare canonical definitions and keys. Require zero redundant dependent type checks on a valid same-type change. |
 | O4 | Task paths with effects, tie order and resource accounting | S5 gives checked eliminators and negative examples. S6 compares both engines against the mock evaluator for all bounded orders including ties, simultaneous faults, cancellation and regrouping. Demonstrate isolation or refusal of interference. |
@@ -485,6 +487,5 @@ the work.
 | M2 | S8 guarded dialogs and MCP, S9 canonical agent tools and measurements, S10 ports and drafts. |
 | M3 | S11 discovery and gated funding work, S12 measurement. Continue safety and performance checks throughout. |
 
-**2026-12-13. M0 in progress.** S1 supplies a specification, measured
-limits, corpus and offline probes. The kit domain still runs. S2 begins
-after the user commits the reviewed S1 tree.
+**M0 in progress.** S1 supplies the specification, probes and corpus.
+S2 adds the kernel and bounded scalar target. S3 storage comes next.

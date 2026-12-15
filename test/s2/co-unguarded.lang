@@ -1,0 +1,1 @@
+cocell Co (A : Type 0) := makeCo (peek : A) (step : List (Co A))

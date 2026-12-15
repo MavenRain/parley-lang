@@ -1,3 +1,8 @@
--- A lazy trap. The second field of the pair overflows after two steps, but
--- the entry reads only the first field. `langc eval lazy 3` gives 3.
-def lazy : (n : Nat) -> Nat := fun (n : Nat) => first (fold (fun (p : Prod Nat Nat) => pair (natAdd (first p) 1) (natMul (second p) 18446744073709551615)) (pair 0 2) n)
+-- The second field overflows. Its absence cannot affect the first.
+def lazy : Fin 16 -> Nat := fun n =>
+  first (fold (fun (p : Prod Nat (Option Nat)) =>
+    pair (capAdd (first p) 1)
+      (bind (second p) (fun x => tryMul x 18446744073709551615)))
+    (pair 0 (some 2)) (finValue 16 n))
+
+def lazyLaw : Path (Prod Nat Nat) (pair (lazy 0) (lazy 3)) (pair 0 3) := refl

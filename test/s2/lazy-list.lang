@@ -1,0 +1,4 @@
+def headOr : Nat -> Nat := fun n =>
+  fold (fun (x rest : Nat) => x)
+    (fold (fun (a : Nat) => a) 0 18446744073709551615) (cons n nil)
+def law : (n : Nat) -> Path Nat (headOr n) n := fun n => refl

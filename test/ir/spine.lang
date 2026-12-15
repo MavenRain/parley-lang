@@ -1,20 +1,47 @@
--- The spine lowerings. Each list or Stack here exists only at run time, so
--- `langc ir` walks its spine. The gate compares `langc eval` results.
+-- List and Stack spines built at run time. Absence is explicit.
 def noNats : List Nat := nil
--- The list 1, 2, ..., n.
-def upFrom : (n : Nat) -> List Nat := fun (n : Nat) => unfold (fun (k : Nat) => some (pair k (natAdd k 1))) n 1
--- At seed 3 the step gives some(trap), so the list gets a trap tail.
-def upTrap : (n : Nat) -> List Nat := fun (n : Nat) => unfold (fun (k : Nat) => flagIf (natEq k 3) (some (fold (fun (p : Prod Nat Nat) => p) (pair 0 0) (natAdd 18446744073709551615 1))) (some (pair k (natAdd k 1)))) n 1
-def foldOnes : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (fold (fun (acc : List Nat) => cons 2 acc) noNats n)
-def mapUp : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (map (fun (x : Nat) => natMul x 3) (upFrom n))
-def bindUp : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (bind (upFrom n) (fun (x : Nat) => cons x (cons 10 noNats)))
-def filterUp : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (filter (fun (x : Nat) => natLe x 2) (upFrom n))
-def trapHead : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => x) 0 (upTrap n)
-def trapSum : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (upTrap n)
--- The test of item 3 traps.
-def filterTrap : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (filter (fun (x : Nat) => flagIf (natEq x 3) (natEq (natAdd 18446744073709551615 1) 0) (natLe x 5)) (upFrom n))
--- The result of F for item 2 has a trap tail.
-def bindTrap : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => x) 0 (bind (upFrom n) (fun (x : Nat) => flagIf (natEq x 2) (fold (fun (o : List Nat) => o) noNats (natAdd 18446744073709551615 1)) (cons x noNats)))
-def stackSum : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (top : Nat) (acc : Nat) => natAdd top acc) (fold (fun (s : Stack) => push 5 s) bottom n)
--- The last push has a trapped rest.
-def stackTrap : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (top : Nat) (acc : Nat) => top) (fold (fun (s : Stack) => push 5 s) (push 7 (fold (fun (s : Stack) => s) bottom (natAdd 18446744073709551615 1))) n)
+def size : Fin 16 -> Nat := fun n => finValue 16 n
+def sumNats : List Nat -> Nat := fun xs =>
+  fold (fun (x acc : Nat) => capAdd x acc) 0 xs
+def upFrom : Fin 16 -> List Nat := fun n =>
+  unfold (fun (k : Nat) => some (pair k (capAdd k 1))) (size n) 1
+def overflow : Option Nat := tryAdd 18446744073709551615 1
+def checkedItem : Nat -> Option Nat := fun k => flagIf (natEq k 3) overflow (some k)
+def upTrap : Fin 16 -> List (Option Nat) := fun n =>
+  unfold (fun (k : Nat) => some (pair (checkedItem k) (capAdd k 1))) (size n) 1
+def foldOnes : Fin 16 -> Nat := fun n =>
+  sumNats (fold (fun (acc : List Nat) => cons 2 acc) noNats (size n))
+def mapUp : Fin 16 -> Nat := fun n =>
+  sumNats (map (fun (x : Nat) => capMul x 3) (upFrom n))
+def bindUp : Fin 16 -> Nat := fun n =>
+  sumNats (bind (upFrom n) (fun (x : Nat) => cons x (cons 10 noNats)))
+def filterUp : Fin 16 -> Nat := fun n =>
+  sumNats (filter (fun (x : Nat) => natLe x 2) (upFrom n))
+def trapHead : Fin 16 -> Option Nat := fun n =>
+  fold (fun (x acc : Option Nat) => x) (some 0) (upTrap n)
+def checkedSum : List (Option Nat) -> Option Nat := fun xs =>
+  fold (fun (x acc : Option Nat) => bind x (fun a => bind acc (fun b => tryAdd a b))) (some 0) xs
+def trapSum : Fin 16 -> Option Nat := fun n => checkedSum (upTrap n)
+def filterTrap : Fin 16 -> Option Nat := fun n =>
+  checkedSum (map checkedItem (filter (fun (x : Nat) => natLe x 5) (upFrom n)))
+def bindTrap : Fin 16 -> Nat := fun n =>
+  fold (fun (x acc : Nat) => x) 0
+    (bind (upFrom n) (fun (x : Nat) =>
+      flagIf (natEq x 2) (option noNats (fun k => cons k noNats) overflow) (cons x noNats)))
+def stackSum : Fin 16 -> Nat := fun n =>
+  fold 0 (fun (top acc : Nat) => capAdd top acc)
+    (fold (fun (s : Stack) => push 5 s) bottom (size n))
+def stackTrap : Fin 16 -> Nat := fun n =>
+  fold 0 (fun (top acc : Nat) => top)
+    (fold (fun (s : Stack) => push 5 s)
+      (push 7 (option bottom (fun k => push k bottom) overflow)) (size n))
+
+def listsLaw : Path (Prod Nat (Prod Nat Nat))
+  (pair (foldOnes 3) (pair (mapUp 3) (bindUp 3))) (pair 6 (pair 18 36)) := refl
+def filteredLaw : Path (Prod Nat (Prod (Option Nat) (Option Nat)))
+  (pair (filterUp 5) (pair (filterTrap 2) (filterTrap 5))) (pair 3 (pair (some 3) none)) := refl
+def tailsLaw : Path (Prod (Option Nat) (Prod (Option Nat) (Prod (Option Nat) Nat)))
+  (pair (trapHead 5) (pair (trapSum 5) (pair (trapSum 2) (bindTrap 5))))
+  (pair (some 1) (pair none (pair (some 3) 1))) := refl
+def stackLaw : Path (Prod Nat (Prod Nat Nat))
+  (pair (stackSum 3) (pair (stackTrap 0) (stackTrap 2))) (pair 15 (pair 7 5)) := refl

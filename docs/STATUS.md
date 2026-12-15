@@ -1,48 +1,43 @@
 # parley-lang status
 
-S1, 2026-12-13. The [specification](../SPEC.md) and local probes are
-in place. The language is still at the TinyCC Wasm kit stage. See the
-[plan](PLAN.md#9-slices) for the approved order.
+S2 adds the [Cubical kernel and scalar target](KERNEL.md). Run
+`make check` offline. See [validation](VALIDATION.md) for results,
+[the host matrix](../formers/tcc-wasm.md) for F1 to F15 and
+[the plan](PLAN.md#9-slices) for the approved order.
 
-## Implemented
+## Working now
 
-- The sample checks, evaluates and builds first-order Wasm entries.
-  The [host matrix](../formers/tcc-wasm.md) covers F1 to F15.
-- The offline JSPI test exercises the missing-API path on default Node
-  and suspension on flagged Node and default Deno. The SQLite test builds
-  the pinned source and checks a disposable database. See
-  [validation](VALIDATION.md).
-- The [survey](CORPUS.md) identifies possible S10 ports. The
-  [capability report](../probe/CAPABILITY.md) records the separate SDK
-  observations and the choice of SHA-384 for definition keys.
+- TinyCC builds the checker, normalizer, IR interpreter and Wasm writer.
+  Programs can define checked cells, cocells, paths and scalar entries.
+  The S2 test suite (`test/s2/ua-swap.lang` and `test/s2/labelled.lang`)
+  includes a transport that exchanges a pair and a labelled state transition.
+  The embedded domain still includes the kit sample.
+- S2 proves bounds for the finite scalar ABI. It rejects unproved
+  arithmetic, runtime closures, branching runtime folds and unbounded
+  loops. It checks each generated module against the admitted IR.
+- The [S1 probes](../probe/CAPABILITY.md) still test JSPI locally and
+  SQLite on a disposable database. Only the probe links SQLite.
+  The [survey](CORPUS.md) records possible S10 ports.
 
-## Remaining M0 work
+There is no persistent store, task runner, provider adapter or prompt
+dispatch yet. The S1 live allowance is closed. ACP and Pi live checks
+remain blocked. S1 used one Codex turn.
 
-1. S2 ports the Cubical kernel and R1 checks from the recorded source.
-   Close the trap cases before claiming safe execution.
-2. S3 implements the checked database, change transactions and queries.
-3. S4 implements the prompt data, limits, error sums and decoding.
+## R1 by slice
 
-## Known limits
+| Obligation | Scope and next check |
+|---|---|
+| E-1, E-2 | S2 checks the scalar fragment. Recheck every new primitive, memory layout and export as its slice lands. |
+| E-3 | S6 checks the JSPI launcher, missing APIs, promise rejection and reentry with mocks. S7 adds the real adapters. |
+| E-4 | S4 defines the shared faults. S5 to S7 test handling each fault through evaluation, Wasm and adapters. |
+| E-5 | S2 checks structural computation and finite walks. S5 to S8 add task budgets, deadlines, scoped concurrency and productive streams. S9 reports bounds. |
+| E-6 | S5 to S7 test cancellation, cleanup and late replies. S8 extends the checks to sessions. |
+| E-7 | S2 bounds scalar memory and stack. S4 to S8 must bound input, replies, decoder state, events, concurrency and reservations. |
+| E-8 | S8 checks stream and session ownership, generations and closing. |
+| E-9 | S4 defines text and decoding. S6 to S8 test transport, adapters and session input. |
+| E-10 | S3 adds storage, transactions, graph queries, rollback and failure handling. Store only parley-lang definitions. |
+| E-11 | Report catchable interruptions where possible in each host slice. Loss of the host or forced termination is outside R1. |
 
-The sample has active kit trap and fuel limits: arithmetic overflow
-(`EVAL_OVERFLOW` and Wasm trap), invalid `Flag` inputs (> 1) trapping at
-Wasm exports (`EVAL_ARGS` in `langc eval`), `memory.grow` exhaustion
-trapping past 1 GiB in Wasm (and 1 GiB arena `OOM` in `langc`), and a
-20,000,000-step `EVAL_FUEL` limit in `langc eval` versus unbounded loop
-execution in Wasm. See [host README](host/README.md) and
-[host CAPABILITY](host/CAPABILITY.md) for full host depth, nesting and
-size limits. It cannot execute prompts. Branching runtime trees and
-runtime closures meet host refusals. The one-file launcher, adapters and
-agent commands remain future work. The ACP and Pi live probes were
-blocked. No S1 live allowance remains.
-
-## Internal boundaries
-
-`src/front` parses, checks, evaluates and lowers the sample.
-`domain/domain.lang` defines the trusted sample data. Programs cannot
-supply the domain or postulate axioms. `src/wasm.c` writes the module.
-`test` checks refusals, lowering and differential execution.
-`probe` contains stand-alone experiments. The archive under `vendor`
-contains unmodified SQLite source for offline use. Only the probe links
-SQLite at this stage.
+S3 is next. S4 completes M0 with the core data. Task paths and
+scheduling still require their own proofs. S10 drafts, S11 funding and
+discovery and S12 measurement remain separate work.

@@ -1,0 +1,1 @@
+def Contravariant : Type 0 -> Type 0 := fun A => A -> Nat

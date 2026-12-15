@@ -1,0 +1,4 @@
+def emptyList : List Nat := nil
+def overPage : Flag -> Nat := fun f =>
+  fold (fun (n acc : Nat) => n) 0
+    (fold (fun (xs : List Nat) => cons 1 xs) emptyList (flagIf f 1700 0))

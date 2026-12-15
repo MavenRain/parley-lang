@@ -1,0 +1,2 @@
+def addOne : Fin 64 -> Nat := fun k => natAdd (finValue 64 k) 1 fits
+def endpoints : Path (Prod Nat Nat) (pair (addOne 0) (addOne 63)) (pair 1 64) := refl

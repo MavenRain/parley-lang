@@ -1,0 +1,2 @@
+def P : List Nat -> Type 0 := fun (xs : List Nat) => Nat
+cell G : Nat -> Type 0 := mk : G (first ((fun (p : Prod (P [1]) Nat) => pair 0 0) (pair 0 0)))

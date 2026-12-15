@@ -1,0 +1,10 @@
+def T : Sum Unit Unit -> Type 1 :=
+  fun (b : Sum Unit Unit) =>
+    either (fun (_ : Unit) => Type 0) (fun (_ : Unit) => Type 0 -> Type 0) b
+
+def Hidden : (b : Sum Unit Unit) -> T b :=
+  fun (b : Sum Unit Unit) =>
+    elim (fun (x : Sum Unit Unit) => T x)
+      (fun (_ : Unit) => Nat)
+      (fun (_ : Unit) => fun (A : Type 0) => A -> Nat)
+      b

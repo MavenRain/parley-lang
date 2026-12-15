@@ -1,0 +1,4 @@
+def fields : Nat -> Prod Nat Nat := fun n =>
+  pair 42 (fold (fun (a : Nat) => a) 0 n)
+def selected : Nat -> Nat := fun n => first (fields n)
+def law : (n : Nat) -> Path Nat (selected n) 42 := fun n => refl

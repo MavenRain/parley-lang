@@ -1,0 +1,8 @@
+def cube : (n : Nat) -> Sigma (A : Type 0) A :=
+  fun (n : Nat) =>
+    fold (fun (s : Sigma (A : Type 0) A) => pack (Path (witness s) (payload s) (payload s)) refl)
+         (pack Nat 0) n
+def p : Path Nat 0 0 := refl
+def hang : witness (cube 18) :=
+  fun (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 : I) =>
+    p @ ((a0 \/ ~a0) /\ (a1 \/ ~a1) /\ (a2 \/ ~a2) /\ (a3 \/ ~a3) /\ (a4 \/ ~a4) /\ (a5 \/ ~a5) /\ (a6 \/ ~a6) /\ (a7 \/ ~a7) /\ (a8 \/ ~a8) /\ (a9 \/ ~a9) /\ (a10 \/ ~a10) /\ (a11 \/ ~a11) /\ (a12 \/ ~a12) /\ (a13 \/ ~a13) /\ (a14 \/ ~a14) /\ (a15 \/ ~a15) /\ (a16 \/ ~a16) /\ (a17 \/ ~a17))

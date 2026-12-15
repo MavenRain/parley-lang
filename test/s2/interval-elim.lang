@@ -1,0 +1,2 @@
+def boom : Flag -> Nat :=
+  fun b => hcomp Nat (flagIf b i0 i1) (fun (_ : I) => [ flagIf b i0 i1 -> 1 ]) 0

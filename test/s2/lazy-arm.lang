@@ -1,0 +1,3 @@
+def ident : Nat -> Nat := fun x => x
+def ignoreBranch : Nat := flagIf flagYes 42 (ident (fold (fun (a : Nat) => a) 0 18446744073709551615))
+def law : Path Nat ignoreBranch 42 := refl

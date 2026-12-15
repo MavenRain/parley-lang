@@ -1,0 +1,1 @@
+def larger : Type 1 := Nat

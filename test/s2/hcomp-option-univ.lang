@@ -1,0 +1,8 @@
+def optComp : (p : Path (Option (Type 0)) (some Nat) (some Flag)) ->
+    Path (Option (Type 0)) (some Nat) (some (Glue Nat i0 (fun (_ : I) => []))) :=
+  fun (p : Path (Option (Type 0)) (some Nat) (some Flag)) => fun (r : I) =>
+    hcomp (Option (Type 0)) (~r) (fun (_ : I) => [ ~r -> p @ r ]) (some Nat)
+
+def checkOptComp : (p : Path (Option (Type 0)) (some Nat) (some Flag)) ->
+    Path (Path (Option (Type 0)) (some Nat) (some (Glue Nat i0 (fun (_ : I) => [])))) (optComp p) (optComp p) :=
+  fun (p : Path (Option (Type 0)) (some Nat) (some Flag)) => refl

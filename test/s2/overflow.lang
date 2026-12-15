@@ -1,0 +1,1 @@
+def bad : Nat := natAdd 18446744073709551615 1 fits

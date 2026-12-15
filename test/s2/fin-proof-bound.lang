@@ -1,0 +1,2 @@
+def cancellation : (i : Fin 4096) -> Path Nat (finValue 4096 (finAdd 4096 (finNeg 4096 i) i)) 0 :=
+  fun i => refl

@@ -1,0 +1,1 @@
+cocell Bad (A : Type 0) := newBad (tail : Bad A)

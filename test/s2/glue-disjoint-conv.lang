@@ -1,0 +1,28 @@
+def unitC : (u : Unit) -> Path Unit unit u :=
+  fun (u : Unit) => elim (fun (v : Unit) => Path Unit unit v) refl u
+
+def unitFunEquiv : Equiv (Unit -> Unit) Unit :=
+  pack (fun (_ : Unit -> Unit) => unit)
+    (fun (y : Unit) =>
+      elim (fun (w : Unit) => isContr (fiber (Unit -> Unit) Unit (fun (_ : Unit -> Unit) => unit) w))
+        (pack (pack (fun (_ : Unit) => unit) refl)
+          (fun (z : fiber (Unit -> Unit) Unit (fun (_ : Unit -> Unit) => unit) unit) =>
+            fun (i : I) =>
+              pack (fun (u : Unit) => unitC ((witness z) u) @ i)
+                (fun (j : I) =>
+                  hcomp Unit (~i \/ i \/ ~j \/ j)
+                    (fun (k : I) => [ ~i -> unit, i -> unitC (payload z @ j) @ k, ~j -> unit, j -> unit ])
+                    unit)))
+        y)
+
+def gluePath : Path (Type 0) (Unit -> Unit) Unit :=
+  fun (r : I) =>
+    Glue Unit (~r \/ r)
+      (fun (_ : I) => [ ~r -> pack (Unit -> Unit) unitFunEquiv, r -> pack Unit (idEquiv Unit) ])
+
+def glueElem : PathP (fun (r : I) => gluePath @ r) (fun (_ : Unit) => unit) unit :=
+  fun (r : I) =>
+    glue (fun (_ : I) => [ ~r -> fun (_ : Unit) => unit, r -> unit ]) unit
+
+def checkConv : PathP (fun (r : I) => Path (gluePath @ r) (glueElem @ r) (glueElem @ r)) refl refl :=
+  fun (r : I) => refl

@@ -1,0 +1,4 @@
+def peek : Nat -> Nat := fun n =>
+  fold 0 (fun (k rest : Nat) => k)
+    (push n (fold (fun (s : Stack) => s) bottom 18446744073709551615))
+def law : (n : Nat) -> Path Nat (peek n) n := fun n => refl

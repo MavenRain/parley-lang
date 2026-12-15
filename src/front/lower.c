@@ -1,5 +1,4 @@
-/* The lowering from checked values to the first-order IR. SHARED by the tcc
-   kits.
+/* Lower checked values to first-order IR.
 
    Each entry is evaluated on variables for its parameters. The normal form
    is the residual program, and this file writes it as IR statements. Each
@@ -88,7 +87,7 @@ static const IrExpr *ex_local(Low *l, uint32_t local) {
   return e;
 }
 
-static const IrExpr *ex_bin(Low *l, IrOp op, const IrExpr *a, const IrExpr *b) {
+static IrExpr *ex_bin(Low *l, IrOp op, const IrExpr *a, const IrExpr *b) {
   IrExpr *e = a == NULL || b == NULL ? NULL : expr_alloc(l, IR_EXPR_BINARY);
   if (e == NULL)
     return NULL;
@@ -352,12 +351,13 @@ static int st_repeat(Low *l, Buf *b, const IrExpr *count, const Buf *body) {
 }
 
 /* WHILE COUNT, LOCAL {BODY}, with a new counter local. */
-static int st_while(Low *l, Buf *b, const IrExpr *count, uint32_t local, const Buf *body) {
+static int st_while(Low *l, Buf *b, const IrExpr *count, uint32_t local, int walk, const Buf *body) {
   IrStmt *s = stmt_expr(l, IR_STMT_WHILE, count);
   if (s == NULL)
     return 0;
   s->counter = local_new(l);
   s->local = local;
+  s->walk = walk;
   s->body = block_of(body);
   return emit(l, b, s);
 }
@@ -422,6 +422,10 @@ static const char *op_word(IrOp op) {
     return "sub";
   case IR_OP_MUL:
     return "mul";
+  case IR_OP_DIV:
+    return "div";
+  case IR_OP_MOD:
+    return "mod";
   case IR_OP_EQ:
     return "eq";
   case IR_OP_LE:
@@ -448,11 +452,18 @@ static void expr_print(const IrExpr *e, FILE *out, unsigned depth) {
   case IR_EXPR_LOCAL:
     fprintf(out, "l%u", (unsigned)e->local);
     return;
+  case IR_EXPR_PROOF:
+    fputs("witness ", out);
+    /* fall through */
   case IR_EXPR_BINARY:
     fprintf(out, "%s(", op_word(e->op));
     expr_print(e->left, out, depth + 1u);
     fputs(", ", out);
     expr_print(e->right, out, depth + 1u);
+    if (e->proof) {
+      fputs(", by ", out);
+      expr_print(e->proof, out, depth + 1u);
+    }
     fputs(")", out);
     return;
   case IR_EXPR_LOAD:
@@ -531,7 +542,15 @@ static void stmt_print(const IrStmt *s, FILE *out, unsigned depth) {
     return;
   case IR_STMT_RETURN:
     fputs("return ", out);
+    if (s->present) {
+      expr_print(s->present, out, 0);
+      fputs(", ", out);
+    }
     expr_print(s->expr, out, 0);
+    if (s->demand) {
+      fputs(" require-zero ", out);
+      expr_print(s->demand, out, 0);
+    }
     fputs("\n", out);
     return;
   }
@@ -565,7 +584,8 @@ void ir_print(const IrProgram *prog, FILE *out) {
     fprintf(out, "func %s (", fn->name);
     for (k = 0; k < fn->param_count; k++)
       fprintf(out, "%s%s", k == 0 ? "" : ", ", scalar_word(fn->params[k]));
-    fprintf(out, ") -> %s, %u locals\n", scalar_word(fn->result), (unsigned)fn->local_count);
+    fprintf(out, ") -> %s%s, %u locals\n", fn->optional ? "option " : "",
+            scalar_word(fn->result), (unsigned)fn->local_count);
     block_print(&fn->body, out, 1u);
   }
 }
@@ -574,6 +594,11 @@ static int lower(Low *l, Buf *b, const Value *v, Operand *out);
 
 static int closure(Low *l) {
   return diag_fail(l->m->diag, "REFUSE_RUNTIME_CLOSURE", l->m->def, "a function value must exist at run time (HOST-LIMIT)");
+}
+
+static int residual(Low *l) {
+  return diag_fail(l->m->diag, "REFUSE_RESIDUAL", l->m->def,
+                   "no first-order representation for this open computation");
 }
 
 /* 1 when the evaluator gave a value, else 0 after a diagnostic. */
@@ -619,6 +644,9 @@ static int ctor_full(Low *l, Buf *b, const Value *v, uint32_t skip, uint32_t n, 
 static int lower_ctor(Low *l, Buf *b, const Value *v, Operand *out) {
   const CtorInfo *c = &l->m->ctors[v->inst];
   const FamilyInfo *fam = &l->m->families[c->family];
+  if (c->interval_count || fam->block_count > 1) return residual(l);
+  for (uint32_t k = 0; k < c->field_count; k++)
+    if (c->fields[k].fun) return closure(l);
   return ctor_full(l, b, v, fam->param_count, c->field_count, v->inst - fam->first_ctor, out);
 }
 
@@ -633,11 +661,14 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_SUM:
   case OP_OPTION:
   case OP_LIST:
-  case OP_EQ:
+  case OP_FIN:
+  case OP_ADD_FITS:
+  case OP_MUL_FITS:
+  case OP_NONZERO:
+  case OP_FITS:
   case OP_FAMILY:
   case OP_UNIT_VAL:
   case OP_FLAG_NO:
-  case OP_REFL:
     return give(l, out, 0, 0);
   case OP_FLAG_YES:
     return give(l, out, 1, 0);
@@ -670,10 +701,17 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FILTER:
   case OP_WITNESS:
   case OP_PAYLOAD:
-  case OP_SYMM:
-  case OP_TRANS:
-  case OP_TRANSPORT:
-  case OP_CONG:
+  case OP_ELIM:
+  case OP_FIN_ADD:
+  case OP_FIN_NEG:
+  case OP_FIN_CASE:
+  case OP_FIN_VALUE:
+  case OP_NAT_DIV:
+  case OP_NAT_MOD:
+  case OP_ADD_FITS_OF:
+  case OP_MUL_FITS_OF:
+  case OP_NONZERO_OF:
+  case OP_NONZERO_VALUE:
   case OP_NAT_ADD:
   case OP_NAT_SUB:
   case OP_NAT_MUL:
@@ -682,21 +720,36 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FLAG_IF:
   case OP_PROJ:
     return closure(l);
+  case OP_INTERVAL:
+  case OP_TRANSP:
+  case OP_SYSTEM:
+  case OP_HCOMP:
+  case OP_GLUE:
+  case OP_GLUE_ELEM:
+  case OP_UNGLUE:
+    return residual(l);
   }
   return internal(l, "an unknown operation");
 }
 
-/* A Nat operation. CARRY: OP can overflow, and the overflow sets the flag. */
-static int nat_bin(Low *l, Buf *b, const Value *v, IrOp op, int carry, Operand *out) {
+/* Erasure keeps the evidence dependency until the verifier checks it. */
+static int nat_bin(Low *l, Buf *b, const Value *v, IrOp op, int needs_proof, Operand *out) {
   Operand x;
   Operand y;
+  Operand proof;
+  IrExpr *value;
   const IrExpr *f;
   if (!lower(l, b, v->args[0], &x) || !lower(l, b, v->args[1], &y))
     return 0;
   f = ex_or(l, x.f, y.f);
-  if (carry)
-    f = ex_or(l, f, ex_bin(l, op == IR_OP_ADD ? IR_OP_ADD_CARRY : IR_OP_MUL_CARRY, x.w, y.w));
-  return atoms(l, b, ex_bin(l, op, x.w, y.w), f, out);
+  value = ex_bin(l, op, x.w, y.w);
+  if (!value) return 0;
+  if (needs_proof) {
+    if (v->argc != 3 || !lower(l, b, v->args[2], &proof)) return 0;
+    value->proof = proof.w;
+    f = ex_or(l, f, proof.f);
+  }
+  return atoms(l, b, value, f, out);
 }
 
 /* Field K of the block X, behind the guard on the flag of X. */
@@ -758,7 +811,7 @@ static int two_cases(Low *l, Buf *b, const Value *v, uint32_t none_fields, Opera
 }
 
 /* The fuel of a walk over a heap spine. */
-#define SPINE_FUEL ((uint64_t)1 << 63)
+#define SPINE_FUEL IR_WORDS
 
 /* A constructor without a recursive field. */
 #define NO_REC UINT32_MAX
@@ -827,7 +880,7 @@ static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk
   return set(l, b, w->rev, ex_const(l, 0)) && set(l, b, w->count, ex_const(l, 0)) && set(l, b, w->end, x.f) &&
          set(l, b, w->cur, x.w) && set(l, b, w->cont, ex_bin(l, IR_OP_EQ, x.f, ex_const(l, 0))) &&
          st_switch(l, &body, ex_load(l, ex_local(l, w->cur), 0), arms, n) &&
-         st_while(l, b, ex_const(l, SPINE_FUEL), w->cont, &body);
+         st_while(l, b, ex_const(l, SPINE_FUEL), w->cont, 1, &body);
 }
 
 /* The start of a pass over the chain of W: NODE := word 1 of the cell. */
@@ -981,7 +1034,7 @@ static int unfold(Low *l, Buf *b, const Value *v, Operand *out) {
   return lower(l, b, v->args[1], &lim) && set(l, &in, w.rev, ex_const(l, 0)) && set(l, &in, w.count, ex_const(l, 0)) &&
          set(l, &in, w.end, ex_const(l, 0)) && set(l, &in, w.cont, ex_const(l, 1)) &&
          lower_into(l, &in, v->args[2], seed) && unfold_step(l, &step, &w, v->args[0], seed) &&
-         st_while(l, &in, lim.w, w.cont, &step) && tail_init(l, &in, w.end, res) &&
+         st_while(l, &in, lim.w, w.cont, 0, &step) && tail_init(l, &in, w.end, res) &&
          field_at(l, &body, ex_local(l, w.rev), 0, &h) && prepend(l, &body, h, res) && chain_end(l, &in, &w, &body) &&
          guard(l, b, lim.f, res, &in);
 }
@@ -1033,7 +1086,7 @@ static int family_spine(Low *l, Buf *b, const Value *v, const uint32_t *rec, Ope
   Buf in = buf_under(b);
   Buf body = buf_under(b);
   *out = slot_get(l, acc);
-  return lower(l, b, v->args[fam->ctor_count], &x) && walk(l, b, x, rec, fam->ctor_count, &w) &&
+  return lower(l, b, v->args[v->argc - 1u], &x) && walk(l, b, x, rec, fam->ctor_count, &w) &&
          fam_switch(l, &in, ex_local(l, w.cur), v, rec, 0, acc) && guard(l, b, ex_local(l, w.end), acc, &in) &&
          chain_node(l, &body, &w, &node) && fam_switch(l, &body, node, v, rec, 1, acc) && chain_end(l, b, &w, &body);
 }
@@ -1051,11 +1104,15 @@ static int family_fold(Low *l, Buf *b, const Value *v, Operand *out) {
   uint32_t k;
   if (fields == NULL || recs == NULL)
     return oom(l);
+  if (v->argc != fam->ctor_count + 2u || fam->block_count > 1) return residual(l);
   for (i = 0; i < fam->ctor_count; i++) {
     c = &l->m->ctors[fam->first_ctor + i];
+    if (c->interval_count) return residual(l);
     here = 0;
     recs[i] = NO_REC;
     for (k = 0; k < c->field_count; k++) {
+      if (c->fields[k].fun) return closure(l);
+      if (c->fields[k].path || c->fields[k].over_recursive) return residual(l);
       here += c->fields[k].recursive ? 1u : 0u;
       recs[i] = c->fields[k].recursive ? k : recs[i];
     }
@@ -1064,7 +1121,7 @@ static int family_fold(Low *l, Buf *b, const Value *v, Operand *out) {
     rec += here;
     fields[i] = c->field_count;
   }
-  return rec != 0 ? family_spine(l, b, v, recs, out) : cases_of(l, b, v->args[fam->ctor_count], v->args, fields, fam->ctor_count, out);
+  return rec != 0 ? family_spine(l, b, v, recs, out) : cases_of(l, b, v->args[v->argc - 1u], v->args, fields, fam->ctor_count, out);
 }
 
 /* The two arms of an option or a sum, behind the guard on the flag of X. */
@@ -1146,26 +1203,74 @@ static int fold_nat(Low *l, Buf *b, const Value *v, Operand *out) {
          st_repeat(l, &in, n.w, &body) && guard(l, b, n.f, acc, &in);
 }
 
-/* Proof contents erase, but forcing a proof must preserve its trap flag. */
-static int proof_op(Low *l, Buf *b, const Value *v, uint32_t first, uint32_t count, Operand *out) {
-  Operand p;
-  const IrExpr *flag = ex_const(l, 0);
-  uint32_t i;
-  for (i = first; i < first + count; i++) {
-    if (!lower(l, b, v->args[i], &p))
-      return 0;
-    flag = ex_or(l, flag, p.f);
-  }
-  return atoms(l, b, ex_const(l, 0), flag, out);
+/* Only the false arm of the test can construct its witness. A nonzero
+   witness retains the actual divisor. A fits witness has no payload. */
+static int evidence(Low *l, Buf *b, const Value *v, IrOp op, Operand *out) {
+  Operand a, d, none, some, proof;
+  IrExpr *w;
+  Slot res = slot_new(l);
+  Buf yes = buf_under(b), no = buf_under(b), in = buf_under(b);
+  if (!lower(l, b, v->args[0], &a)) return 0;
+  if (op == IR_OP_EQ) {
+    if (!give(l, &d, 0, 0)) return 0;
+  } else if (!lower(l, b, v->args[1], &d)) return 0;
+  w = ex_bin(l, op, a.w, d.w);
+  if (!w) return 0;
+  w->kind = IR_EXPR_PROOF;
+  proof = operand(w, ex_const(l, 0));
+  *out = slot_get(l, res);
+  return block_ops(l, &yes, 0, NULL, 0, &none) && store(l, &yes, res, none) &&
+         block_ops(l, &no, 1, &proof, 1, &some) && store(l, &no, res, some) &&
+         st_if(l, &in, ex_bin(l, op, a.w, d.w), &yes, &no) &&
+         guard(l, b, ex_or(l, a.f, d.f), res, &in);
 }
 
-static int transport(Low *l, Buf *b, const Value *v, Operand *out) {
-  Operand proof;
+/* Compute in Fin n without ever forming x + y. For top = n - 1,
+   r = top - x. If y fits in r use top - (r - y), else y - r - 1.
+   Both branches use the existing truncating subtraction. */
+static int fin_arithmetic(Low *l, Buf *b, const Value *v, Operand *out) {
+  Operand x, y;
+  Slot res = slot_new(l);
+  Buf yes = buf_under(b), no = buf_under(b), in = buf_under(b);
+  const IrExpr *top, *r, *test, *left, *right, *demand;
+  const IrExpr *zero = ex_const(l, 0), *one = ex_const(l, 1);
+  if (v->args[0]->kind != VAL_NAT || !v->args[0]->nat) return residual(l);
+  top = ex_const(l, v->args[0]->nat - 1u);
+  if (!lower(l, b, v->args[1], &x)) return 0;
+  if (v->op == OP_FIN_NEG) {
+    test = ex_bin(l, IR_OP_EQ, x.w, zero);
+    left = zero;
+    right = ex_bin(l, IR_OP_SUB, top, ex_bin(l, IR_OP_SUB, x.w, one));
+    demand = x.f;
+  } else {
+    if (!lower(l, b, v->args[2], &y)) return 0;
+    r = ex_bin(l, IR_OP_SUB, top, x.w);
+    test = ex_bin(l, IR_OP_LE, y.w, r);
+    left = ex_bin(l, IR_OP_SUB, top, ex_bin(l, IR_OP_SUB, r, y.w));
+    right = ex_bin(l, IR_OP_SUB, ex_bin(l, IR_OP_SUB, y.w, r), one);
+    demand = ex_or(l, x.f, y.f);
+  }
+  *out = slot_get(l, res);
+  return store(l, &yes, res, operand(left, zero)) && store(l, &no, res, operand(right, zero)) &&
+         st_if(l, &in, test, &yes, &no) && guard(l, b, demand, res, &in);
+}
+
+static int fin_case(Low *l, Buf *b, const Value *v, Operand *out) {
+  Operand k;
   Slot res = slot_new(l);
   Buf in = buf_under(b);
+  IrBlock *arms;
+  if (v->argc < 2 || v->argc - 1u > IR_MAX_CASES)
+    return diag_fail(l->m->diag, "REFUSE_INDEX", l->m->def, "finite table needs 1 to %u arms", IR_MAX_CASES);
+  arms = arena_alloc(l->m->arena, (v->argc - 1u) * sizeof *arms);
+  if (!arms || !lower(l, b, v->args[0], &k)) return !arms ? oom(l) : 0;
+  for (uint32_t i = 1; i < v->argc; i++) {
+    Buf branch = buf_under(b);
+    if (!lower_into(l, &branch, v->args[i], res)) return 0;
+    arms[i - 1u] = block_of(&branch);
+  }
   *out = slot_get(l, res);
-  return lower(l, b, v->args[1], &proof) && lower_into(l, &in, v->args[2], res) &&
-         guard(l, b, proof.f, res, &in);
+  return st_switch(l, &in, k.w, arms, v->argc - 1u) && guard(l, b, k.f, res, &in);
 }
 
 /* An eliminator on a variable. */
@@ -1178,7 +1283,11 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_SUM:
   case OP_OPTION:
   case OP_LIST:
-  case OP_EQ:
+  case OP_FIN:
+  case OP_FITS:
+  case OP_ADD_FITS:
+  case OP_MUL_FITS:
+  case OP_NONZERO:
   case OP_FAMILY:
   case OP_UNIT_VAL:
   case OP_FLAG_YES:
@@ -1191,7 +1300,6 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_NIL:
   case OP_CONS:
   case OP_PACK:
-  case OP_REFL:
   case OP_CTOR:
   case OP_PURE:
     return internal(l, "a stuck canonical value");
@@ -1221,14 +1329,34 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
     return unfold(l, b, v, out);
   case OP_FOLD_FAMILY:
     return family_fold(l, b, v, out);
-  case OP_SYMM:
-    return proof_op(l, b, v, 0, 1, out);
-  case OP_TRANS:
-    return proof_op(l, b, v, 0, 2, out);
-  case OP_CONG:
-    return proof_op(l, b, v, 1, 1, out);
-  case OP_TRANSPORT:
-    return transport(l, b, v, out);
+  case OP_INTERVAL:
+  case OP_TRANSP:
+  case OP_SYSTEM:
+  case OP_HCOMP:
+  case OP_GLUE:
+  case OP_GLUE_ELEM:
+  case OP_UNGLUE:
+  case OP_ELIM:
+    return residual(l);
+  case OP_FIN_ADD:
+  case OP_FIN_NEG:
+    return fin_arithmetic(l, b, v, out);
+  case OP_FIN_CASE:
+    return fin_case(l, b, v, out);
+  case OP_FIN_VALUE:
+    return lower(l, b, v->args[1], out);
+  case OP_ADD_FITS_OF:
+    return evidence(l, b, v, IR_OP_ADD_CARRY, out);
+  case OP_MUL_FITS_OF:
+    return evidence(l, b, v, IR_OP_MUL_CARRY, out);
+  case OP_NONZERO_OF:
+    return evidence(l, b, v, IR_OP_EQ, out);
+  case OP_NONZERO_VALUE:
+    return lower(l, b, v->args[0], out);
+  case OP_NAT_DIV:
+    return nat_bin(l, b, v, IR_OP_DIV, 0, out);
+  case OP_NAT_MOD:
+    return nat_bin(l, b, v, IR_OP_MOD, 0, out);
   case OP_NAT_ADD:
     return nat_bin(l, b, v, IR_OP_ADD, 1, out);
   case OP_NAT_SUB:
@@ -1249,8 +1377,11 @@ static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->kind) {
   case VAL_NAT:
     return give(l, out, v->nat, 0);
-  case VAL_TRAP:
-    return give(l, out, 0, 1);
+  case VAL_IVAL:
+  case VAL_PAPP:
+    return residual(l);
+  case VAL_PLAM:
+  case VAL_PATHP:
   case VAL_UNIV:
   case VAL_PI:
   case VAL_SIGMA:
@@ -1285,13 +1416,13 @@ static int lower(Low *l, Buf *b, const Value *v, Operand *out) {
   return ok && (!memo_kind(v) || memo_put(l, b, v, *out));
 }
 
-/* The entry INDEX, applied to a variable for each parameter. Only the
-   result is strict: its flag runs TRAP. */
+/* Apply the entry to fresh variables. Only read an optional payload in
+   its present arm. The verifier must discharge every final demand. */
 static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   Low l;
   Buf body = buf_under(NULL);
-  Buf trap = buf_under(NULL);
-  Buf none = buf_under(NULL);
+  IrStmt *ret;
+  uint64_t *bounds = arena_alloc(m->arena, (e->param_count + 1u) * sizeof *bounds);
   IrScalar *params = arena_alloc(m->arena, ((size_t)e->param_count + 1u) * sizeof *params);
   const Value *v;
   const Value *x;
@@ -1302,19 +1433,36 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   l.local_count = e->param_count;
   m->def = m->defs[index].name;
   m->fuel = EVAL_FUEL_STEPS;
-  if (params == NULL)
+  if (params == NULL || bounds == NULL)
     return oom(&l);
   v = def_value(m, index);
   for (k = 0; k < e->param_count && v != NULL; k++) {
     params[k] = e->param_flag[k] ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
+    bounds[k] = e->bound[k];
     x = fresh(&l, operand(ex_local(&l, k), ex_const(&l, 0)));
     v = x == NULL ? NULL : apply_value(m, v, x);
   }
-  if (!got(&l, v) || !lower(&l, &body, v, &r) || !emit(&l, &trap, stmt_new(&l, IR_STMT_TRAP)) ||
-      !if_flag(&l, &body, r.f, &trap, &none) || !emit(&l, &body, stmt_expr(&l, IR_STMT_RETURN, r.w)))
-    return 0;
+  if (!got(&l, v) || !lower(&l, &body, v, &r)) return 0;
+  ret = stmt_new(&l, IR_STMT_RETURN);
+  if (!ret) return 0;
+  if (e->optional) {
+    Buf yes = buf_under(&body), no = buf_under(&body);
+    Slot slot = slot_new(&l);
+    Operand empty, payload;
+    ret->present = ex_load(&l, r.w, 0);
+    if (!give(&l, &empty, 0, 0) || !store(&l, &no, slot, empty) ||
+        !store(&l, &yes, slot, field_op(&l, r.w, 0)) ||
+        !st_if(&l, &body, ret->present, &yes, &no)) return 0;
+    payload = slot_get(&l, slot);
+    r = operand(payload.w, ex_or(&l, r.f, payload.f));
+  }
+  ret->expr = r.w;
+  ret->demand = r.f;
+  if (!r.w || !r.f || !emit(&l, &body, ret)) return 0;
   fn->name = m->defs[index].name;
   fn->params = params;
+  fn->bounds = bounds;
+  fn->optional = e->optional;
   fn->param_count = e->param_count;
   fn->result = e->result_flag ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
   fn->local_count = l.local_count;
@@ -1335,9 +1483,14 @@ int lower_program(Machine *m, IrProgram *prog) {
   for (i = 0; i < m->def_count; i++) {
     m->fuel = EVAL_FUEL_STEPS;
     entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e);
-    if (entry && !lower_entry(m, i, &e, &funcs[n]))
-      return 0;
-    n += entry ? 1u : 0u;
+    if (m->diag->set) return 0;
+    if (entry) {
+      m->specializing = 1;
+      int ok = lower_entry(m, i, &e, &funcs[n]);
+      m->specializing = 0;
+      if (!ok || m->diag->set) return 0;
+      ++n;
+    }
   }
   prog->func_count = n;
   return 1;

@@ -1,0 +1,4 @@
+cocell Meter (A : Type 0) := start (reading : A) (press : Flag -> Meter A)
+def fake : (u v : Meter Nat) -> Path (Meter Nat) u v :=
+  fun u v => MeterBisim Nat (fun x y => Nat)
+    (fun x y n => refl) (fun x y n b => n) u v 0

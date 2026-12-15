@@ -1,5 +1,8 @@
 # TinyCC Wasm host capability
 
+Historical upstream measurements. See the current [safety limits](../KERNEL.md)
+and [validation results](../VALIDATION.md) for parley-lang.
+
 This file holds host facts only. Put the facts of your domain in the
 `probe/CAPABILITY.md` of your language. Paths are relative to the host
 kit, or to the root of a generated language. The numbers were measured

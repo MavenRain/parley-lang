@@ -1,6 +1,6 @@
 entries addPrice 2 3 => 5
-entries addPrice 18446744073709551615 1 => trap
-entries scale 4294967296 4294967296 => trap
+entries addPrice 18446744073709551615 1 => none
+entries scale 4294967296 4294967296 => none
 entries discount 3 5 => 0
 entries cheap 100 => 1
 entries cheap 101 => 0
@@ -22,8 +22,8 @@ inventory stockRed => 30
 inventory pileDepth => 2
 inventory lot => makeLot 3 250
 inventory lotCost => 250
-sigma offer => pack 1200 refl
-equality moved => fun P => fun u => u
+sigma offer => pack 1200 (fun _ => 1200)
+equality moved => fun P => fun u => transp (fun i => P 1200) i0 u
 universes Endo => (A : Type 0) -> (x : A) -> A
 algebra down => cons 5 (cons 4 (cons 3 nil))
 algebra stop => nil

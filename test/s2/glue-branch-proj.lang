@@ -1,0 +1,24 @@
+def unitId : (u : Unit) -> Path Unit unit u :=
+  fun (u : Unit) => elim (fun (v : Unit) => Path Unit unit v) refl u
+
+def eqProdUnit : Equiv (Prod Unit Nat) Nat :=
+  pack (fun (p : Prod Unit Nat) => second p) (fun (y : Nat) =>
+    pack (pack (pair unit y) refl) (fun (z : fiber (Prod Unit Nat) Nat (fun (p : Prod Unit Nat) => second p) y) =>
+      fun (i : I) =>
+        pack
+          (pair (unitId (first (witness z)) @ i) (payload z @ ~i))
+          (fun (j : I) => payload z @ (~i \/ j))))
+
+def projBranch : Path Nat 0 0 :=
+  fun (r : I) =>
+    (fun (x : Glue Nat (~r \/ r) (fun (_ : I) => [ ~r -> pack (Prod Unit Nat) eqProdUnit, r -> pack Nat (idEquiv Nat) ])) =>
+      hcomp Nat (~r) (fun (j : I) => [ ~r -> second x ]) (unglue x))
+    (glue (fun (_ : I) => [ ~r -> pair unit 0, r -> 0 ]) 0)
+
+def checkProj : Path (Path Nat 0 0) projBranch projBranch := refl
+
+def subGlue : PathP (fun (i : I) => Glue Nat (~i) (fun (_ : I) => [ ~i -> pack Nat (idEquiv Nat) ]) -> Nat) (fun (x : Nat) => natSub x 0) (fun (g : Glue Nat i0 (fun (_ : I) => [])) => natSub (unglue g) 0) :=
+  fun (i : I) => fun g => hcomp Nat (~i) (fun (_ : I) => [ ~i -> natSub g 0 ]) (natSub (unglue g) 0)
+
+def callSub : Path Nat 5 5 := fun (i : I) => (subGlue @ i) (glue (fun (_ : I) => [ ~i -> 5 ]) 5)
+def checkSub : Path (Path Nat 5 5) callSub callSub := refl

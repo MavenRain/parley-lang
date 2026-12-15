@@ -1,0 +1,4 @@
+cell S1 := base | loop (i : I) [ ~i -> base, i -> base ]
+cell Wrap := hold (s : S1) | more (w : Wrap)
+def deep : S1 -> Wrap := fun s => fold (fun w => more w) (hold s) 1992
+def trigger : (p : Path Nat 0 0) -> Path (Path Nat 0 0) (fun (i : I) => fold (fun (s : S1) => fold 0 p s) (fun (acc : Nat) => acc) (deep (loop i))) (fun (i : I) => fold (fun (s : S1) => fold 0 p s) (fun (acc : Nat) => acc) (deep (loop i))) := fun p => refl

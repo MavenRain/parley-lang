@@ -1,0 +1,3 @@
+cell NegIdx (b : Flag) : Nat -> Type 0 :=
+  mk0 : NegIdx b 0
+| mkNeg : NegIdx b (first (flagIf b (pair 0 (NegIdx b 0 -> Nat)) (pair 1 (NegIdx b 0 -> Nat))))

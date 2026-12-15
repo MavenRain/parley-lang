@@ -1,0 +1,23 @@
+-- Endpoints of an open path are computation rules, even for a neutral p.
+def ends : (a b : Nat) -> (p : Path Nat a b) ->
+  Path (Prod Nat Nat) (pair (p @ i0) (p @ i1)) (pair a b) :=
+  fun a b p => refl
+def reverseTwice : (a b : Nat) -> (p : Path Nat a b) ->
+  Path (Path Nat a b) (sym (sym p)) p := fun a b p => refl
+def joined : (n : Nat) -> (p : Path Nat n n) -> Path Nat n n :=
+  fun n p => fun (j : I) => hcomp Nat (~j \/ j) (fun (i : I) => [ ~j -> n, j -> p @ i ]) (p @ j)
+def caps : (x : Nat) -> Path (Prod Nat Nat)
+  (pair (hcomp Nat i0 (fun (j : I) => [ ]) x)
+        (transp (fun (i : I) => Nat) i0 x)) (pair x x) := fun x => refl
+def along : (P : Path (Type 0) Nat Nat) ->
+  PathP (fun (i : I) => (P @ i) -> (P @ i))
+    (fun (n : Nat) => n) (fun (n : Nat) => n) := fun (P : Path (Type 0) Nat Nat) =>
+    fun (i : I) => fun (n : P @ i) => n
+def Wrapped : Type 0 := Glue Nat i0 (fun (_ : I) => [ ])
+def wrap : Nat -> Wrapped := fun x => glue (fun (_ : I) => [ ]) x
+def roundTrip : Nat -> Nat := fun n => unglue (wrap n)
+def glueLaw : (x : Nat) -> Path Nat (roundTrip x) x := fun x => refl
+def onLine : Nat -> Nat := fun n => transp (fun (i : I) => (ua Nat Nat (idEquiv Nat)) @ i) i0 n
+def uaLaw : Path Nat (onLine 42) 42 := refl
+def usePath : Nat -> Nat := fun n => joined n refl @ i1
+def etaHere : (p : Prod Nat Flag) -> Path (Prod Nat Flag) (pair (first p) (second p)) p := fun p => refl

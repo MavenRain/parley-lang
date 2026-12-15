@@ -1,0 +1,1 @@
+cell Negative (A : Type 0) := leafN (atomN : A) | askN (replyN : A -> Negative A)

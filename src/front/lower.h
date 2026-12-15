@@ -1,5 +1,4 @@
-/* The lowering from checked values to the IR, and the `langc ir` dump.
-   SHARED by the tcc kits. */
+/* Lowering from checked values to the IR and the `langc ir` dump. */
 #ifndef LANG_FRONT_LOWER_H
 #define LANG_FRONT_LOWER_H
 

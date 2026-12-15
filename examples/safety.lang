@@ -1,0 +1,25 @@
+-- The none arm handles zero. The witness in the other arm is the divisor.
+def quotient : Nat -> Nat -> Nat := fun x d =>
+  option 0 (fun (w : NonZero Nat) => natDiv x w) (nonZero d)
+def remainder : Nat -> Nat -> Nat := fun x d =>
+  option x (fun (w : NonZero Nat) => natMod x w) (nonZero d)
+def divLaw : Path (Prod Nat Nat) (pair (quotient 23 5) (remainder 23 5)) (pair 4 3) := refl
+def zeroLaw : (n : Nat) -> Path (Prod Nat Nat)
+  (pair (quotient n 0) (remainder n 0)) (pair 0 n) := fun n => refl
+def maxLaw : Path (Prod Nat Nat)
+  (pair (natAdd 18446744073709551614 1 fits) (natMul 18446744073709551615 1 fits))
+  (pair 18446744073709551615 18446744073709551615) := refl
+def refusedSum : Path (Option (AddFits 18446744073709551615 1))
+  (addFits 18446744073709551615 1) none := refl
+def refusedProduct : Path (Option (MulFits 4294967296 4294967296))
+  (mulFits 4294967296 4294967296) none := refl
+def projection : Nat -> Nat := fun n =>
+  first (pair n (addFits 18446744073709551615 1))
+def projected : (n : Nat) -> Path Nat (projection n) n := fun n => refl
+def selection : Flag -> Nat -> Nat := fun k n =>
+  flagIf k n (option 3 (fun (w : AddFits n 1) => natAdd n 1 w) (addFits n 1))
+def bothArms : Path (Prod Nat Nat)
+  (pair (selection flagYes 18446744073709551615) (selection flagNo 18446744073709551615))
+  (pair 18446744073709551615 3) := refl
+def finSteps : Fin 32 -> Nat := fun i => fold (fun (a : Nat) => natSub a 1) 31 (finValue 32 i)
+def stepLaw : Path (Prod Nat Nat) (pair (finSteps 0) (finSteps 31)) (pair 31 0) := refl

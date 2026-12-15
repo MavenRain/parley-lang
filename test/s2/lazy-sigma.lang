@@ -1,0 +1,4 @@
+def snd : Nat -> Nat := fun n =>
+  payload ((fun (x : Sigma (k : Nat) Nat) => x)
+    (pack (fold (fun (a : Nat) => a) 0 18446744073709551615) n))
+def law : (n : Nat) -> Path Nat (snd n) n := fun n => refl

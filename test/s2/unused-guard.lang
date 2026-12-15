@@ -1,0 +1,2 @@
+def ok : Nat -> Nat := fun n => flagIf flagYes n (fold (fun (a : Nat) => a) 0 n)
+def proof : (n : Nat) -> Path Nat (ok n) n := fun n => refl

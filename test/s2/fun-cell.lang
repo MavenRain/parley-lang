@@ -1,0 +1,6 @@
+cell Step (A : Type 0) := endS (obs : A) | choose (branches : Flag -> Step A)
+def valueOf : Step Nat -> Nat := fun x =>
+  fold (fun (n : Nat) => n) (fun (r : Flag -> Nat) => r flagYes) x
+def given : Flag -> Nat := fun f =>
+  valueOf (choose Nat (fun (b : Flag) => endS Nat (flagIf b (flagIf f 4 5) 6)))
+def rule : Path (Prod Nat Nat) (pair (given flagYes) (given flagNo)) (pair 4 5) := refl

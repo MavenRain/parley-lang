@@ -1,0 +1,1 @@
+cell Bad (A : Type 0) := skip | more (restBad : Bad A)

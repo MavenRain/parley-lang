@@ -1,0 +1,4 @@
+def delayed : Nat -> Path Nat 0 0 := fun n =>
+  flagIf (natEq (fold (fun (a : Nat) => a) 0 n) 0) refl refl
+def erasedEnd : Nat -> Nat := fun n => delayed n @ i0
+def law : (n : Nat) -> Path Nat (erasedEnd n) 0 := fun n => refl

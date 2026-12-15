@@ -1,0 +1,3 @@
+def only : Option Nat := some 42
+def noWork : Nat := option (fold (fun (n : Nat) => n) 0 18446744073709551615) (fun n => n) only
+def proof : Path Nat noWork 42 := refl

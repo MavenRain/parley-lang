@@ -1,0 +1,12 @@
+cocell Meter (A : Type 0) := start (reading : A) (press : Flag -> Meter A)
+def meter : Nat -> Meter Nat := start Nat Nat (fun n => n) (fun n b => flagIf b (natSub n 1) n)
+def advance : Flag -> Nat -> Nat := fun b n => reading Nat (press Nat (meter n) b)
+def readings : (n : Nat) -> Path (Prod Nat Nat)
+  (pair (advance flagYes n) (advance flagNo n)) (pair (natSub n 1) n) := fun n => refl
+def replay : (u v : Meter Nat) -> Path (Meter Nat) u v -> Path (Meter Nat) u v :=
+  MeterBisim Nat (fun u v => Path (Meter Nat) u v)
+    (fun u v p => cong (reading Nat) p)
+    (fun u v p b => cong (fun (x : Meter Nat) => press Nat x b) p)
+def afterReplay : Nat -> Nat := fun n =>
+  reading Nat ((replay (meter n) (meter n) refl) @ i1)
+def sameReading : (n : Nat) -> Path Nat (afterReplay n) n := fun n => refl

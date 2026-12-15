@@ -5,18 +5,32 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**S1 covers the specification and probes.** Only the sample domain from
-the `tcc-wasm` kit in `lang-template` runs today. Use `make check` from
-the repository root to build the kit with TinyCC, compare the evaluator
-with WebAssembly and run the offline JSPI and SQLite probes.
-The sample cannot send prompts. It can still trap on arithmetic overflow.
+**S2 runs the Cubical checker and bounded scalar entries.** The examples
+use the sample domain, checked cells and cocells. They cannot send prompts.
+Run `make check` from the repository root to build with TinyCC, compare
+source evaluation, the IR interpreter and WebAssembly on Node and Deno,
+and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
+
+```text
+make build
+build/langc check examples/entries.lang
+build/langc eval examples/entries.lang addPrice 19 23
+build/langc eval examples/entries.lang addPrice 18446744073709551615 1
+build/langc build examples/entries.lang -o build/entries.wasm
+node test/run-wasm.mjs build/entries.wasm addPrice 19 23
+```
+
+The two evaluations print `42` and `none`. The host prints `42`.
+`addPrice` and `scale` return `Option Nat`. A trap fails the gate even
+if both engines agree. See [the kernel and safety rules](docs/KERNEL.md)
+for proof obligations, refusals and limits.
 
 The goal is to reject any program that can cause a runtime error. The plan
 calls for a single file of checked definitions keyed by hash and a
 WebAssembly executable that uses JavaScript Promise Integration (JSPI).
 The target is one JavaScript module with embedded Wasm for Node and Deno.
 The planned providers are Antigravity ACP, Codex and Pi. The S1 probes
-do not install the adapters. See [PIN](PIN) for the required tools.
+do not install the adapters.
 
 ## When to use parley-lang (DRAFT)
 
@@ -38,11 +52,8 @@ do not install the adapters. See [PIN](PIN) for the required tools.
   their status on the host.
 - [CAPABILITY](probe/CAPABILITY.md) reports the host and SDK checks.
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
-- `docs/host/README.md` is the upstream `tcc-wasm` kit reference
-  (language, CLI, IR and Wasm layout; use the root `Makefile` commands in
-  `AGENTS.md` instead of its `hosts/tcc-wasm` template paths). See
-  `domain/README.md` for replacing the sample domain in `domain/` and
-  `PIN` for tool versions.
+- [Domain](domain/README.md) describes the checked prelude and sample.
+  `docs/host/` records the older upstream `tcc-wasm` kit for comparison.
 
 ## License
 

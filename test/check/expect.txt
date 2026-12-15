@@ -7,7 +7,7 @@ core-name.lang REFUSE_NAME
 domain-name.lang REFUSE_NAME
 reserved.lang REFUSE_NAME
 duplicate.lang REFUSE_NAME
-bad-refl.lang TYPE_REFL
+bad-refl.lang PATH_END
 mismatch.lang TYPE_MISMATCH
 unknown.lang NAME_UNKNOWN
 universe.lang TYPE_MISMATCH

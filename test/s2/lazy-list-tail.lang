@@ -1,0 +1,4 @@
+def keepItem : Nat -> Nat := fun n =>
+  fold (fun (x rest : Nat) => x) 0
+    (cons n (fold (fun (xs : List Nat) => xs) nil 18446744073709551615))
+def law : (n : Nat) -> Path Nat (keepItem n) n := fun n => refl

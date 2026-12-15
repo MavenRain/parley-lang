@@ -1,0 +1,2 @@
+cocell Co (A : Type 0) := makeCo (peek : A) (step : Co A)
+def spin : Nat -> Nat := fun n => peek Nat (makeCo Nat Nat (fun x => spin x) (fun x => x) n)

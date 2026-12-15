@@ -1,0 +1,3 @@
+cell Negative (p : Prod (Type 0) Unit) :=
+  leafN (atomN : first p)
+| askN (replyN : first p -> Negative p)
