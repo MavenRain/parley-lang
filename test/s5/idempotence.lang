@@ -1,0 +1,1 @@
+def same : (x : Task Reply) -> Path (Task Reply) (first x x) x := fun x => refl

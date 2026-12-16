@@ -1,0 +1,7 @@
+def bot := Pi "local" ReadOnly
+def q := prompt "go"
+def d := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def stuck : Color := hcomp Color i0 (fun (i : I) => []) red
+def bad : Task Unit :=
+  then (watch bot q d stuck (fun s _ => s) (fun s _ => s))
+       (fun c => fold (done unit) (done unit) (done unit) c)

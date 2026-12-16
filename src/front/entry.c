@@ -107,7 +107,7 @@ int eval_command(Machine *m, const IrProgram *prog, const char *name, char *cons
     if (!cap) return diag_fail(m->diag, "EVAL_PRINT", name, "invalid normal form") + 1;
     buf = arena_alloc(m->arena, cap);
     if (!buf) return diag_fail(m->diag, "OOM", name, "out of memory") + 1;
-    if (!value_print(m, NULL, 0, v, buf, cap))
+    if (!value_print_output(m, v, buf, cap))
       return diag_fail(m->diag, "EVAL_PRINT", name, "cannot print a complete normal form") + 1;
     if (fprintf(out, "%s\n", buf) < 0 || fflush(out) != 0 || ferror(out))
       return diag_fail(m->diag, "IO", name, "cannot write output") + 2;

@@ -1205,21 +1205,204 @@ static void review_regressions(void) {
   current = "storage";
 }
 
-static void data_programs(void) {
+static void data_programs(unsigned slice, unsigned positive, unsigned negative) {
   char file[256], name[128], code[80];
   unsigned old_modules = modules;
   int before = refusals, got;
-  FILE *f = fopen("test/s4/expect.txt", "rb");
-  require(f != NULL, "S4 manifest");
+  snprintf(file, sizeof file, "test/s%u/expect.txt", slice);
+  FILE *f = fopen(file, "rb");
+  require(f != NULL, "data and task manifest");
   while ((got = fscanf(f, "%127s %79s", name, code)) == 2) {
-    snprintf(file, sizeof file, "test/s4/%s", name);
+    snprintf(file, sizeof file, "test/s%u/%s", slice, name);
     if (!strcmp(code, "ok")) round_trip(file);
     else rejected(file, code);
   }
-  require(got == EOF && !ferror(f) && feof(f) && !fclose(f), "read S4 manifest");
-  require(modules - old_modules >= 8 && refusals - before >= 49, "S4 coverage");
-  printf("S4 initial admissions refused: %d, round trips: %u\n", refusals - before, modules - old_modules);
-  require(!fflush(stdout), "flush S4 counts before fork");
+  require(got == EOF && !ferror(f) && feof(f) && !fclose(f), "read manifest");
+  require(modules - old_modules >= positive && (unsigned)(refusals - before) >= negative, "coverage");
+  printf("S%u initial admissions refused: %d, round trips: %u\n", slice, refusals - before, modules - old_modules);
+  require(!fflush(stdout), "flush counts before fork");
+}
+
+static void task_replay(void) {
+  current = "Task wire format";
+  batch("def ready := done 1\n", NULL);
+  /* Independently framed Task Nat, done Nat 1 and a 62-byte digest input. */
+  expect("SELECT count(*) FROM name JOIN def USING(key) WHERE name='ready'"
+         " AND hex(core)='0101010000000A450000010A000000000A460000020A0000000004000000000000000100'"
+         " AND hex(type)='01010A450000010A00000000'"
+         " AND hex(key)='D7200CD850B5ED00B681ADDAFC6E4F1B7B16F7DF41440CF9"
+                        "E59CB91D6FC179F56A09172A0431333686DBA55E4C219A80'", 1);
+  fresh();
+  const char *shapes[] = {
+    "task_valid", "task_arity", "task_instance", "task_field", "task_watch", "task_cell",
+    "self_ref_unit", "self_ref_task", "cocell_fwd_ref",
+    "budget_bad_ver", "budget_overlong", "budget_bad_writes", "budget_bad_scalar"
+  };
+  for (size_t i = 0; i < sizeof shapes / sizeof *shapes; ++i) {
+    current = shapes[i];
+    run_craft(current, other);
+    run(NULL, other, "type", "Bad", NULL, i ? "DB_CORRUPT" : NULL);
+    if (!i) contains(result, "d7200cd850b5ed00b681addafc6e4f1b7b16f7df41440cf9");
+    require(!unlink(other), "remove Task fixture");
+  }
+  const char *mismatch_budgets[] = {"budget_missing", "budget_forged"};
+  for (size_t i = 0; i < sizeof mismatch_budgets / sizeof *mismatch_budgets; ++i) {
+    current = mismatch_budgets[i];
+    run_craft(current, other);
+    char exp[512];
+    snprintf(exp, sizeof exp, "%s/exp.db", dir);
+    run(NULL, other, "export", exp, NULL, "DB_CORRUPT");
+    unlink(exp);
+    fresh();
+    run(NULL, db, "import", other, NULL, "DB_CORRUPT");
+    write_file(src, "def Bad : Task Nat := done 1\n");
+    run(NULL, other, "add", src, NULL, "DB_CORRUPT");
+    require(!unlink(src) && !unlink(other), "remove budget mismatch fixture");
+  }
+  fresh();
+  current = "same-batch duplicate-key Task add";
+  batch("def t1 : Task Nat := done 1\ndef t2 : Task Nat := done 1\n", NULL);
+  contains(result, "\"reused\":1");
+  fresh();
+  current = "unprintable OP_TASK_CELL in 2-path type";
+  batch("def a := done Denied\ndef b := done Over\n"
+        "def p : Path (Task Fault) (first a b) (first b a) := firstSwap Fault a b\n"
+        "def q : Path (Path (Task Fault) (first a b) (first b a)) p p := refl\n", NULL);
+  run(NULL, db, "type", "q", NULL, "DB_ENCODING");
+  fresh();
+  current = "Task and Entry budget dependencies";
+  const char *program =
+    "def cap := limits (millis ms) (bytes 3) (bytes 1) 1 (millis 1)\n"
+    "def a := ask (Codex \"x\" ReadOnly) (prompt \"hi\") cap\n"
+    "def b := first a a\n"
+    "def run := entry (inputLimits argc (bytes 4)) "
+    "(fun _ => then b (fun _ => done (exit \"ok\" Success)))\n";
+  char buf[2048];
+  snprintf(buf, sizeof buf, "def ms := 10\ndef argc := 1\n%s", program);
+  batch(buf, NULL);
+  query("type", "a");
+  contains(result, "Task (Result Reply Fault)");
+  query("find", "Task (Result Reply Fault)");
+  contains(result, "\"a\"");
+  contains(result, "\"b\"");
+  query("refs", "run");
+  contains(result, "\"argc\"");
+  contains(result, "\"b\"");
+  query("dependents", "ms");
+  contains(result, "\"run\"");
+  expect("SELECT count(*) FROM obligation WHERE kind='budget' AND substr(evidence,1,1)=x'54'", 3);
+  /* T, version, P, W in LEB128, notice slots and bytes, reply bytes,
+     input count and bytes, write bit. W for a goes from 20016 to 20018. */
+  expect("SELECT count(*) FROM obligation WHERE kind='budget' AND evidence=x'540101B09C01010103000000'", 1);
+  batch("def ms := 12\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"rehashed\":4");
+  expect("SELECT count(*) FROM obligation WHERE kind='budget' AND evidence=x'540101B29C01010103000000'", 1);
+  batch("def argc := 2\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  expect("SELECT count(*) FROM obligation WHERE kind='budget' AND evidence=x'540102CC9C01020206020400'", 1);
+  snprintf(buf, sizeof buf, "def ms := 12\ndef argc := 2\n%s", program);
+  rebuilt(buf);
+  save();
+  batch("def ms := 2147483647\n", "TASK_BOUND");
+  contains(fault, "\"b\"");
+  compare(db, copy);
+  batch("def argc := 65\n", "INPUT_LIMIT");
+  contains(fault, "\"run\"");
+  compare(db, copy);
+  fresh();
+  current = "concurrency replay under continuation";
+  batch("def grant := ReadOnly\n"
+        "def cap := limits (millis 1) (bytes 1) (bytes 1) 0 (millis 0)\n"
+        "def a := ask (Pi \"x\" ReadOnly) (prompt \"a\") cap\n"
+        "def f : Result Reply Fault -> Task (Result Reply Fault) := "
+        "fun r => fold (fun _ => a) (fun _ => ask (Pi \"x\" grant) (prompt \"b\") cap) r\n"
+        "def result := first a (then a f)\n", NULL);
+  query("refs", "f");
+  contains(result, "\"grant\"");
+  contains(result, "\"a\"");
+  save();
+  batch("def grant := WorkspaceWrite\n", "TASK_INTERFERENCE");
+  contains(fault, "\"result\"");
+  compare(db, copy);
+  fresh();
+  current = "path transport and endpoint replay";
+  batch("def a := done Denied\ndef b := done Over\n"
+        "def picked := first b a\n"
+        "def law : Path (Task Fault) (first a b) picked := "
+        "fun (i : I) => firstSwap Fault a b @ i\n"
+        "def direct : Path (Task Fault) (first a b) (first b a) := firstSwap Fault a b\n", NULL);
+  query("refs", "law");
+  contains(result, "\"picked\"");
+  contains(result, "\"b\"");
+  batch("def b := done Limited\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"laws\":2");
+  save();
+  batch("def picked := first a b\n", "PATH_END");
+  contains(fault, "\"law\"");
+  compare(db, copy);
+  fresh();
+  current = "erased input premise";
+  batch("def n := 1\ndef forget : InputLimits -> Nat := fun _ => 2\n"
+        "def law : Path (Fin (forget (inputLimits n (bytes 4)))) 1 1 := refl\n", NULL);
+  save();
+  batch("def n := 65\n", "DB_CONVERSION");
+  contains(fault, "\"law\"");
+  compare(db, copy);
+  fresh();
+  current = "closed watch state through an alias";
+  batch("def Slot : Type 0 := Unit\n"
+        "def cap := limits (millis 3) (bytes 6) (bytes 4) 1 (millis 1)\n"
+        "def action : Slot -> Task Unit := fun seed =>\n"
+        "  watch (Pi \"m\" ReadOnly) (prompt \"input\") cap seed (fun s _ => s) (fun _ _ => unit)\n", NULL);
+  query("refs", "action");
+  contains(result, "\"Slot\"");
+  save();
+  batch("def Slot : Type 0 := Task Unit\n", "DB_CONVERSION");
+  contains(fault, "\"action\"");
+  compare(db, copy);
+  fresh();
+  current = "watch callback, match, Task and path replay";
+  const char *observe =
+    "def cap := limits (millis ms) (bytes 6) (bytes 4) 1 (millis 1)\n"
+    "def finish : Unit -> Result Reply Fault -> Flag := fun _ _ => selected\n"
+    "def t := watch (Pi \"m\" ReadOnly) (prompt \"input\") cap unit onNotice finish\n"
+    "def choose : Flag -> Task Flag := fun f => flagIf f t (done flagNo)\n"
+    "def two := then t choose\n"
+    "def law : Path (Task Flag) (then two done) two := thenRight Flag two\n";
+  snprintf(buf, sizeof buf, "def ms := 3\ndef selected := flagYes\n"
+           "def onNotice : Unit -> Event -> Unit := fun s _ => s\n%s", observe);
+  batch(buf, NULL);
+  query("refs", "t");
+  contains(result, "\"onNotice\"");
+  contains(result, "\"finish\"");
+  batch("def selected := flagNo\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"laws\":1");
+  contains(result, "\"rehashed\":5");
+  batch("def onNotice : Unit -> Event -> Unit := fun _ _ => unit\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"rehashed\":4");
+  batch("def ms := 12\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"laws\":1");
+  contains(result, "\"budgets\":4");
+  snprintf(buf, sizeof buf, "def ms := 12\ndef selected := flagNo\n"
+           "def onNotice : Unit -> Event -> Unit := fun _ _ => unit\n%s", observe);
+  rebuilt(buf);
+  save();
+  batch("def ms := 2147483647\n", "TASK_BOUND");
+  contains(fault, "\"two\"");
+  compare(db, copy);
+  fresh();
+  const char *codes[] = {"TASK_BOUND", "TASK_SCOPE", "TASK_COHERENCE", "TASK_INTERFERENCE", "INPUT_LIMIT"};
+  for (size_t i = 0; i < sizeof codes / sizeof *codes; ++i) {
+    query("why", codes[i]);
+    absent(result, "Correct the reported constraint");
+    absent(result, "\"hint\":\"\"");
+  }
+  current = "storage";
 }
 
 /* Path normalizes the type of its endpoints. An ignored argument can
@@ -1502,9 +1685,11 @@ int main(void) {
   printf("S3 controls: %d commands, %d expected refusals, %d assertions before cleanup\n",
          runs, refusals, assertions);
   require(!fflush(stdout), "flush S3 counts before fork");
-  data_programs();
+  data_programs(4, 8, 49);
   data_replay();
   erased_data();
+  data_programs(5, 5, 71);
+  task_replay();
   require(!unlink(out) && !unlink(err) && !unlink(copy), "remove test files");
   require(!rmdir(dir), "no sidecars left");
   printf("storage: %d commands, %d expected refusals, %d assertions, 0 failures\n",

@@ -1,0 +1,1 @@
+def bad := inputLimits 65 (bytes 4)

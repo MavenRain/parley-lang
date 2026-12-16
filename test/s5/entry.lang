@@ -1,0 +1,20 @@
+def cfg := inputLimits 2 (bytes 4)
+def agent := Pi "local" ReadOnly
+def question := prompt "go"
+def duration := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def success := Ok Reply Fault (reply "yes" (counts none none none none none))
+def failure := Err Reply Fault Refused
+def report : Result Reply Fault -> Exit :=
+  fun r => fold (fun ok => exit (text ok) Success) (fun _ => exit "failed" HandledFailure) r
+def work : Prompt -> Task Exit := fun p => map report (ask agent p duration)
+def start := entry cfg (fun _ => work question)
+def emptyCostsMore := entry cfg (fun args =>
+  fold (fun _ _ => done (exit "skip" Success)) (work question) args)
+def echo := entry cfg (fun args => done (exit (fold (fun s _ => s) "" args) Success))
+def maxEcho := entry (inputLimits 64 (bytes 65536)) (entryBody echo)
+def each := entry cfg (fun args =>
+  fold (fun s rest => then (work (prompt s)) (fun _ => rest))
+       (done (exit "complete" Success)) args)
+def checked : Path (Prod InputLimits Exit)
+  (pair (inputCaps start) (report success))
+  (pair (inputLimits 2 (bytes 4)) (exit "yes" Success)) := refl

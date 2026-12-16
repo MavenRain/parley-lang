@@ -1,0 +1,5 @@
+def bot := Pi "offline" ReadOnly
+def q := prompt "test"
+def cap := limits (millis 7) (bytes 24) (bytes 4) 2 (millis 1)
+cell Hidden := hide (pending : List (Text -> Text))
+def bad := watch bot q cap unit (fun s _ => s) (fun _ _ => hide nil)

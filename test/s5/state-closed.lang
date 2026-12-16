@@ -1,0 +1,5 @@
+def bot := Pi "offline" ReadOnly
+def q := prompt "test"
+def cap := limits (millis 7) (bytes 24) (bytes 4) 2 (millis 1)
+def bad : (S : Type 0) -> S -> Task Unit := fun S s =>
+  watch bot q cap s (fun t _ => t) (fun _ _ => unit)

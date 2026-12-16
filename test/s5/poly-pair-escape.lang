@@ -1,0 +1,3 @@
+def hide : (A : Type 0) -> A -> Task Nat :=
+  fun A a => then (done a) (fun _ => done 0)
+def bad : Prod ((A : Type 0) -> A -> Task Nat) Unit := pair hide unit

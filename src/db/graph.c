@@ -211,8 +211,9 @@ static int finish_node(Store *s, Node *n) {
   for (uint32_t i = n->start.def; i < m->def_count; ++i) s->def[i] = n;
   for (uint32_t i = n->start.family; i < m->family_count; ++i) s->family[i] = n;
   for (uint32_t i = n->start.ctor; i < m->ctor_count; ++i) s->ctor[i] = n;
-  if ((n->submitted || n->replay || !strcmp(s->op, "export") || !strcmp(s->op, "import")) &&
-      !prove_node(s, n)) return 0;
+  int check_all = !strcmp(s->op, "export") || !strcmp(s->op, "import");
+  if ((n->submitted || n->replay || check_all) && !prove_node(s, n)) return 0;
+  if (check_all && n->saved && !verify_budget_row(s, &n->old_key, n->budget)) return 0;
   if (!encode_node(s, n)) return 0;
   if (n->saved && !same_links(n->old_links, n->links, 0)) n->changed = 1;
   if (!n->submitted && !n->replay && (n->changed || !same_blob(n->core, n->old_core) ||

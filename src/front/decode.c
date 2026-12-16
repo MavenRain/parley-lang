@@ -22,7 +22,8 @@ static int signature(Machine *m, uint32_t id, unsigned depth, unsigned *work) {
       f->ctor_count > m->ctor_count - f->first_ctor) return 0;
   /* Do not introduce values that would bypass the static premises of
      a restricted constructor. */
-  if (f->origin == ORIGIN_DOMAIN && (!strcmp(f->name, "Limits") || !strcmp(f->name, "Agent")))
+  if (f->origin == ORIGIN_DOMAIN && (!strcmp(f->name, "Limits") || !strcmp(f->name, "InputLimits") ||
+                                    !strcmp(f->name, "Agent")))
     return 0;
   if (f->ctor_count > *work) return 0;
   *work -= f->ctor_count;

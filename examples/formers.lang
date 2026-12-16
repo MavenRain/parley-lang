@@ -1,8 +1,8 @@
 -- Formers F1 to F4: products, sums, options and lists.
 def price : Nat := 1200
-def both : Prod Nat Flag := pair price flagYes
-def left : Nat := first both
-def right : Flag := second both
+def pricePair : Prod Nat Flag := pair price flagYes
+def left : Nat := first pricePair
+def right : Flag := second pricePair
 def size : (n : Nat) -> Nat := fun (n : Nat) => capAdd n 1
 def count : (n : Nat) -> Nat := fun (n : Nat) => n
 def choice : Sum Nat Nat := inr 5

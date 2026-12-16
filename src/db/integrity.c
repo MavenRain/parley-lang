@@ -128,8 +128,23 @@ int check_snapshot(Store *s) {
   if (s->created) return 1;
   s->subject = "snapshot";
   Key actual;
-  return (checksum(s, &actual) && same_key(&actual, &s->root)) ||
-         db_error(s, "DB_CORRUPT", "graph or evidence checksum mismatch");
+  if (!checksum(s, &actual) || !same_key(&actual, &s->root))
+    return db_error(s, "DB_CORRUPT", "graph or evidence checksum mismatch");
+  sqlite3_stmt *st = sql_prepare(s, "SELECT evidence FROM obligation WHERE kind='budget'");
+  if (!st) return 0;
+  int rc;
+  while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+    if (sqlite3_column_type(st, 0) != SQLITE_BLOB) {
+      db_error(s, "DB_CORRUPT", "invalid budget evidence");
+      break;
+    }
+    Blob b = {(const Byte *)sqlite3_column_blob(st, 0), (size_t)sqlite3_column_bytes(st, 0)};
+    if (!valid_budget_blob(b)) {
+      db_error(s, "DB_CORRUPT", "invalid budget evidence");
+      break;
+    }
+  }
+  return sql_done(s, st, rc, "verify budget evidence");
 }
 
 int seal_snapshot(Store *s) {

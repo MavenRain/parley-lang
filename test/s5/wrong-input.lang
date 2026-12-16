@@ -1,0 +1,1 @@
+def bad : Task Text := then (done Refused) (fun (s : Text) => done s)

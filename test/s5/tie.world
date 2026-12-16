@@ -1,0 +1,6 @@
+turn 50 bot a 10
+turn 11 bot b 20
+turn 32 bot c 30
+at 50 3 okA
+at 11 3 denied
+at 32 3 broken

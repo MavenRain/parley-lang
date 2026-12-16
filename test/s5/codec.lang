@@ -1,0 +1,1 @@
+def bad := decode InputLimits "[0,0,[0,0]]"

@@ -1,0 +1,1 @@
+def bad := thenLeft (Unit -> Unit) Unit (fun u => u) (fun _ => done unit)

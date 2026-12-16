@@ -1,0 +1,2 @@
+def wrong : (a : Task Reply) -> (b : Task Reply) -> Path (Task Reply) (first a b) a :=
+  fun a b => firstSwap Reply a b

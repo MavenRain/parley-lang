@@ -112,7 +112,9 @@ static int craft_db(const char *variant, const char *path) {
   Byte core[128];
   Byte labels[64];
   Byte type[64] = {1, 0};
-  size_t cl = 0, ll = 0, tl = 2;
+  Byte budget[64];
+  size_t cl = 0, ll = 0, tl = 2, bl = 0;
+  int has_budget = 0;
   /* Helpers to append bytes cleanly. */
 #define PUT(buf, len, ...) do { \
     const Byte tmp_[] = {__VA_ARGS__}; \
@@ -144,6 +146,24 @@ static int craft_db(const char *variant, const char *path) {
     }
     else return 2;
     PUT(core, cl, 0);
+  } else if (!strncmp(variant, "task_", 5)) {
+    /* Use the independent Task vector as the positive decoder control. */
+    Byte tag = 0x46, inst = 0, field = 0, argc = 2;
+    if (!strcmp(variant, "task_arity")) argc = 1;
+    else if (!strcmp(variant, "task_instance")) inst = 1;
+    else if (!strcmp(variant, "task_field")) field = 1;
+    else if (!strcmp(variant, "task_watch")) tag = 0x4a;
+    else if (!strcmp(variant, "task_cell")) {
+      tag = 0x4b;
+      inst = 9;
+    } else if (strcmp(variant, "task_valid")) return 2;
+    PUT(labels, ll, 0);
+    PUT(core, cl, 1, 1, 1, 0, 0, 0, 0x0a, 0x45, 0, 0, 1, 0x0a, 0, 0, 0, 0);
+    type[1] = 1;
+    PUT(type, tl, 0x0a, 0x45, 0, 0, 1, 0x0a, 0, 0, 0, 0);
+    PUT(core, cl, 0x0a, tag, inst, field, argc);
+    if (argc == 2) PUT(core, cl, 0x0a, 0, 0, 0, 0);
+    PUT(core, cl, 0x04, 0, 0, 0, 0, 0, 0, 0, 1, 0);
   } else if (!strcmp(variant, "fold_field")) {
     /* OP_FOLD_FAMILY on Ordering (family 5) with non-canonical field=1. */
     PUT(labels, ll, 0);
@@ -359,6 +379,54 @@ static int craft_db(const char *variant, const char *path) {
     PUT(core, cl, 1, 0, 0, 0);
     PUT(core, cl, 1, 0, 0, 0, 0);
     PUT(labels, ll, 0, 2, 'F', '2', 2, 'c', '0', 2, 'c', '1');
+  } else if (!strcmp(variant, "self_ref_unit")) {
+    /* Single Unit def referencing itself via local tag=1 off=0. */
+    PUT(labels, ll, 0);
+    PUT(core, cl, 1, 1, 1, 0, 0, 0, 0x0a, 2, 0, 0, 0, 0x02, 1, 0, 0);
+    type[1] = 1;
+    PUT(type, tl, 0x0a, 2, 0, 0, 0);
+  } else if (!strcmp(variant, "self_ref_task")) {
+    /* Single Task Nat def referencing itself via local tag=1 off=0. */
+    PUT(labels, ll, 0);
+    PUT(core, cl, 1, 1, 1, 0, 0, 0, 0x0a, 0x45, 0, 0, 1, 0x0a, 0, 0, 0, 0, 0x02, 1, 0, 0);
+    type[1] = 1;
+    PUT(type, tl, 0x0a, 0x45, 0, 0, 1, 0x0a, 0, 0, 0, 0);
+  } else if (!strcmp(variant, "cocell_fwd_ref")) {
+    /* Cocell with 2 defs where def 0 references local def 1 (forward ref). */
+    PUT(labels, ll, 0, 1, 'c', 1, 'a', 1, 'b');
+    PUT(core, cl, 1, 3, 2, 1, 1);
+    PUT(core, cl, 0, 0, 1, 0, 0,0,0,0,0,0,0,0, 0, 1, 1);
+    PUT(core, cl, 0, 0, 0, 0);
+    PUT(core, cl, 0, 0x0a, 2, 0, 0, 0, 0x02, 1, 1);
+    PUT(core, cl, 0, 0x0a, 2, 0, 0, 0, 0x0a, 8, 0, 0, 0, 0);
+    type[1] = 2;
+    PUT(type, tl, 0x0a, 2, 0, 0, 0, 0x0a, 2, 0, 0, 0);
+  } else if (!strcmp(variant, "budget_bad_ver") || !strcmp(variant, "budget_overlong") ||
+             !strcmp(variant, "budget_bad_writes") || !strcmp(variant, "budget_bad_scalar") ||
+             !strcmp(variant, "budget_missing") || !strcmp(variant, "budget_forged")) {
+    /* Valid `def Bad : Task Nat := done 1` with malformed, missing, or forged budget evidence. */
+    PUT(labels, ll, 0);
+    PUT(core, cl, 1, 1, 1, 0, 0, 0, 0x0a, 0x45, 0, 0, 1, 0x0a, 0, 0, 0, 0);
+    PUT(core, cl, 0x0a, 0x46, 0, 0, 2, 0x0a, 0, 0, 0, 0, 0x04, 0,0,0,0,0,0,0,1, 0);
+    type[1] = 1;
+    PUT(type, tl, 0x0a, 0x45, 0, 0, 1, 0x0a, 0, 0, 0, 0);
+    if (!strcmp(variant, "budget_bad_ver")) {
+      has_budget = 1;
+      PUT(budget, bl, 0x54, 2, 0);
+    } else if (!strcmp(variant, "budget_overlong")) {
+      has_budget = 1;
+      PUT(budget, bl, 0x54, 1, 0x80, 0x00);
+    } else if (!strcmp(variant, "budget_bad_writes")) {
+      has_budget = 1;
+      PUT(budget, bl, 0x54, 1, 0, 0xa2, 0x9c, 0x01, 0, 0, 0, 0, 0, 2);
+    } else if (!strcmp(variant, "budget_bad_scalar")) {
+      has_budget = 1;
+      PUT(budget, bl, 0x01, 0x00);
+    } else if (!strcmp(variant, "budget_forged")) {
+      /* Well-formed Task budget claiming W=1ms instead of 20002ms. */
+      has_budget = 1;
+      PUT(budget, bl, 0x54, 1, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
   } else {
     return 2;
   }
@@ -391,6 +459,14 @@ static int craft_db(const char *variant, const char *path) {
     if (rc == SQLITE_OK) rc = sqlite3_bind_text(st, 5, binding, -1, SQLITE_STATIC);
     if (rc == SQLITE_OK) rc = sqlite3_step(st);
     ok = st && sql_done(&s, st, rc, "craft name");
+  }
+  if (ok && has_budget) {
+    Blob bb = {budget, bl};
+    sqlite3_stmt *st = sql_prepare(&s, "INSERT INTO obligation(owner,kind,evidence) VALUES(?1,'budget',?2)");
+    int rc = st ? bind_key(st, 1, &key) : SQLITE_ERROR;
+    if (rc == SQLITE_OK) rc = bind_blob(st, 2, bb);
+    if (rc == SQLITE_OK) rc = sqlite3_step(st);
+    ok = st && sql_done(&s, st, rc, "craft budget");
   }
   if (ok) ok = seal_snapshot(&s) && advance_revision(&s) && sql_exec(&s, "COMMIT", "commit craft");
   int closed = db_close(&s);

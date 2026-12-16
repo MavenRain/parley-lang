@@ -1,0 +1,2 @@
+def wrap : (A : Type 0) -> A -> Task A := fun A x => done x
+def bad := pair unit (wrap (Task Unit) (done unit))

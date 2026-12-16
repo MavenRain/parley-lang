@@ -1,0 +1,6 @@
+turn 7 bot a 5
+turn 9 bot b 5
+turn 11 bot c 5
+at 7 1 okA
+at 9 2 denied
+at 11 3 broken

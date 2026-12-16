@@ -1,0 +1,1 @@
+def bad : Type 0 := (fun (X : Type 0) => Task X) (Nat -> Nat)

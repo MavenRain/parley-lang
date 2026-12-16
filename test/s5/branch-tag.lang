@@ -1,0 +1,1 @@
+def winner : Task Fault -> Flag := fun t => fold flagYes flagNo t

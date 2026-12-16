@@ -1,0 +1,5 @@
+def poly : (A : Type 0) -> A -> Flag -> Task Nat :=
+  fun A x b => flagIf b (done 0) (then (done x) (fun _ => done 0))
+def alias : (A : Type 0) -> A -> Flag -> Task Nat :=
+  (fun (u : Unit) => poly) unit
+def bad : Task Nat := alias (Nat -> Nat) (fun (n : Nat) => n) flagYes

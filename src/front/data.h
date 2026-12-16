@@ -6,6 +6,8 @@
 /* References to the checked, embedded data signatures. */
 const Value *data_type(Machine *m, const char *name);
 const Value *result_type(Machine *m, const Value *target);
+const Value *turn_result_type(Machine *m);
+#define INPUT_COUNT_MAX 64u
 const Value *data_point(Machine *m, const char *family, uint32_t tag, const Value *const *args, uint32_t n);
 const Value *val_text(Machine *m, TextSpan text);
 const Value *data_reduce(Machine *m, Op op, const Value *const *args, uint32_t n);

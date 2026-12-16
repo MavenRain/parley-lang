@@ -1,0 +1,3 @@
+def p : (A : Type 0) -> (x : A) -> Path (Task A) (then (done x) done) (done x) :=
+  fun A x => thenRight A (done x)
+def bad := p (Unit -> Unit) (fun x => x)

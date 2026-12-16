@@ -1,0 +1,2 @@
+def bad : Prod (Task Nat) (Task Nat) :=
+  thenLeftFaces (Nat -> Nat) Nat (fun n => n) (fun _ => done 0)

@@ -1,0 +1,2 @@
+def stuck : Color := hcomp Color i0 (fun (i : I) => []) red
+def bad : Task Unit := fold (done unit) (done unit) (done unit) stuck

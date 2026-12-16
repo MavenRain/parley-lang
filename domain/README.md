@@ -28,6 +28,15 @@ The Limits rule proves that the multiplication in `reservedBytes`
 cannot saturate. A separate terminal allowance remains when the
 number of events is zero.
 
+## Tasks and entries
+
+The [S5 declarations](../docs/TASK.md) follow the S4 declarations.
+`askTask` chooses the unit observer for `watch`. `mapTask` uses `then`
+and `done`. Nine checked functions ending in `Faces` supply the two
+boundaries of the corresponding primitive Task paths. `InputLimits`,
+`ExitStatus`, `Exit` and `Entry` are checked cells. The runner keeps the
+turn cursor private. It never enters the domain as a value.
+
 ## Sample families
 
 | Family | Example |

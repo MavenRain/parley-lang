@@ -1,0 +1,1 @@
+def bad := first (done Refused) (done unit)

@@ -1,0 +1,4 @@
+def hide : (A : Type 0) -> A -> Task Nat :=
+  fun A a => then (done a) (fun _ => done 0)
+def bad : Task Nat :=
+  then (done 0) (fun n => flagIf (natEq n 0) (done 1) (hide (Nat -> Nat) (fun k => k)))

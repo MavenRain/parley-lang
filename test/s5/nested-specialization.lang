@@ -1,0 +1,3 @@
+def hide : (A : Type 0) -> A -> Task Unit :=
+  fun A x => then (done x) (fun _ => done unit)
+def bad := hide (Unit -> Unit) (fun u => u)

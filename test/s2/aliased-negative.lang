@@ -1,2 +1,2 @@
 def Hide : Type 0 -> Type 0 := fun A => A -> Nat
-cell Bad (A : Type 0) := give (val : A) | ask (k : Hide (Bad A))
+cell Bad (A : Type 0) := give (val : A) | request (k : Hide (Bad A))

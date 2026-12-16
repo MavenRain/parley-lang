@@ -1,0 +1,1 @@
+def bad : Nat -> InputLimits := fun n => inputLimits n (bytes 4)

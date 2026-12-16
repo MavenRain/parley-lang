@@ -1,0 +1,2 @@
+def span := limits (millis 2147483647) (bytes 0) (bytes 0) 0 (millis 2147483647)
+def bad := ask (Codex "stub" ReadOnly) (prompt "test") span

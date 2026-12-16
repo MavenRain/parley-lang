@@ -8,6 +8,8 @@
 #include <openssl/evp.h>
 
 #include "db/internal.h"
+#include "front/data.h"
+#include "ir.h"
 
 enum {
   TREE_TAG_NONE = 0x00,
@@ -152,7 +154,8 @@ static const Op operations[] = {
   OP_SYSTEM, OP_HCOMP, OP_FIN, OP_FIN_ADD, OP_FIN_NEG, OP_FIN_CASE, OP_GLUE,
   OP_GLUE_ELEM, OP_UNGLUE, OP_NONZERO, OP_NONZERO_OF, OP_NONZERO_VALUE, OP_ADD_FITS,
   OP_MUL_FITS, OP_FITS, OP_ADD_FITS_OF, OP_MUL_FITS_OF, OP_NAT_MUL, OP_FIN_VALUE,
-  OP_TEXT, OP_APPEND, OP_LENGTH, OP_COMPARE, OP_DECODE
+  OP_TEXT, OP_APPEND, OP_LENGTH, OP_COMPARE, OP_DECODE,
+  OP_TASK, OP_DONE, OP_THEN, OP_BOTH, OP_RACE, OP_WATCH, OP_TASK_CELL
 };
 
 typedef struct {
@@ -162,6 +165,7 @@ typedef struct {
   Blob in, names;
   TreeBuf out, labels, slots;
   int read, failed, guard, in_type, in_premises;
+  uint32_t def_limit;
   unsigned depth;
 } Codec;
 
@@ -271,11 +275,12 @@ static uint32_t reference(Codec *c, Ref r, uint32_t i) {
   Node *n = c->node;
   Node **owners = r == REF_DEF ? s->def : r == REF_FAMILY ? s->family : s->ctor;
   uint32_t begin = part(n->start, r), size = part(n->size, r);
+  uint32_t limit = r == REF_DEF ? c->def_limit : size;
   if (c->read) {
     unsigned tag = byte(c, 0);
     uint32_t off = count(c, 0);
     if (tag == 0 && off < begin && !owners[off]) return off;
-    if (tag == 1 && off < size) return begin + off;
+    if (tag == 1 && off < limit) return begin + off;
     if (tag == 2 && c->link) {
       Node *target = c->link->target;
       const Byte *key = take(c, &c->in, DB_KEY_BYTES);
@@ -301,7 +306,7 @@ static uint32_t reference(Codec *c, Ref r, uint32_t i) {
     bad(c);
     return 0;
   }
-  if (i >= begin + size) {
+  if (i >= begin + limit) {
     bad(c);
     return 0;
   }
@@ -439,7 +444,8 @@ static void operation(Codec *c, Core *p) {
   } else p->field = count(c, p->field);
   p->argc = count(c, p->argc);
   if (!op_arity_ok(p->op, p->argc) ||
-      (p->op >= OP_TEXT && (p->inst || p->field)) ||
+      (p->op >= OP_TEXT && (p->field ||
+        (p->op == OP_TASK_CELL ? p->inst >= TASK_CELL_COUNT : p->inst != 0u))) ||
       ((p->op == OP_FAMILY || p->op == OP_FOLD_FAMILY || p->op == OP_CTOR) && p->field) ||
       (p->op == OP_SYSTEM && p->argc % 2) ||
       (p->op == OP_FIN_CASE && p->argc < 2) ||
@@ -685,7 +691,8 @@ static int header(Codec *c) {
   n->size.ctor = count(c, n->size.ctor);
   if (n->kind < 1 || n->kind > 3 ||
       (n->kind == 1 && (n->size.def != 1 || n->size.family || n->size.ctor)) ||
-      (n->kind != 1 && !n->size.family)) bad(c);
+      (n->kind == 2 && (!n->size.family || n->size.def)) ||
+      (n->kind == 3 && (!n->size.family || !n->size.def))) bad(c);
   return !c->failed;
 }
 
@@ -812,6 +819,7 @@ static int contents(Codec *c) {
     constructor(c, &m->ctors[a.ctor + j], a.ctor + j);
   for (uint32_t j = 0; j < n->size.def && !c->failed; ++j) {
     DefInfo *d = &m->defs[a.def + j];
+    c->def_limit = n->kind == 3 ? j : 0u;
     d->name = symbol(c, d->name);
     d->origin = ORIGIN_PROGRAM;
     d->reflexivity = flag(c, d->reflexivity);
@@ -819,6 +827,7 @@ static int contents(Codec *c) {
     d->annotation = tree(c, d->annotation, 0, 0);
     d->body = tree(c, d->body, 0, 0);
   }
+  c->def_limit = 0u;
   if (!c->failed) premises(c);
   if (c->failed) return 0;
   if (c->read) {
@@ -882,6 +891,7 @@ int decode_node(Store *s, Node *n) {
     m->in_def--;
     if (!d->type || m->diag->set)
       return db_error(s, "DB_CORRUPT", "invalid checked type");
+    def_compute_task_params(m, d);
     ++m->def_count;
   }
   s->subject = m->def = n->name;
@@ -901,4 +911,71 @@ int encode_budget(Store *s, Node *n, const IrBudget *budget, uint32_t size) {
     tree_leb(&b, budget[i].inputs);
   }
   return save_bytes(s, &b, &n->budget);
+}
+
+/* Scalar evidence still begins with the format byte. A Task record has
+   its own tag and version. The underlying declaration key is unchanged. */
+int encode_task_budget(Store *s, Node *n, const TaskBudget *budget) {
+  TreeBuf b = {0};
+  tree_byte(&b, 0x54);
+  tree_byte(&b, 1);
+  tree_leb(&b, budget->prompts);
+  tree_leb(&b, budget->wall_ms);
+  tree_leb(&b, budget->events);
+  tree_leb(&b, budget->event_bytes);
+  tree_leb(&b, budget->reply_bytes);
+  tree_leb(&b, budget->inputs);
+  tree_leb(&b, budget->input_bytes);
+  tree_byte(&b, budget->writes != 0);
+  return save_bytes(s, &b, &n->budget);
+}
+
+static int read_leb_u32(Blob *b, uint32_t max, uint32_t *out) {
+  uint64_t v = 0;
+  for (unsigned k = 0; k < 35; k += 7) {
+    if (!b->len) return 0;
+    Byte p = *b->data++;
+    --b->len;
+    v |= (uint64_t)(p & 127u) << k;
+    if (p < 128) {
+      if (v > max || (k && !p)) return 0;
+      *out = (uint32_t)v;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int valid_budget_blob(Blob b) {
+  if (b.len >= 2 && b.data[0] == 0x54) {
+    if (b.data[1] != 1) return 0;
+    b.data += 2;
+    b.len -= 2;
+    uint32_t prompts, wall_ms, events, event_bytes, reply_bytes, inputs, input_bytes;
+    if (!read_leb_u32(&b, TASK_PROMPTS_MAX, &prompts) ||
+        !read_leb_u32(&b, UINT32_MAX, &wall_ms) || !wall_ms ||
+        !read_leb_u32(&b, TASK_PROMPTS_MAX * 4096u, &events) ||
+        !read_leb_u32(&b, TASK_STORAGE_MAX, &event_bytes) ||
+        !read_leb_u32(&b, TASK_STORAGE_MAX - event_bytes, &reply_bytes) ||
+        !read_leb_u32(&b, INPUT_COUNT_MAX, &inputs) ||
+        !read_leb_u32(&b, TEXT_BYTES_MAX, &input_bytes))
+      return 0;
+    return b.len == 1 && b.data[0] <= 1;
+  }
+  if (b.len >= 1 && b.data[0] == DB_FORMAT) {
+    b.data += 1;
+    b.len -= 1;
+    uint32_t size;
+    if (!read_leb_u32(&b, DB_LIMIT, &size) || !size) return 0;
+    for (uint32_t i = 0; i < size; ++i) {
+      uint32_t words, stack, steps, inputs;
+      if (!read_leb_u32(&b, IR_WORDS, &words) ||
+          !read_leb_u32(&b, IR_MAX_STACK, &stack) ||
+          !read_leb_u32(&b, IR_MAX_STEPS, &steps) ||
+          !read_leb_u32(&b, IR_MAX_INPUTS, &inputs) || !inputs)
+        return 0;
+    }
+    return b.len == 0;
+  }
+  return 0;
 }

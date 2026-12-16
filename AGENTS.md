@@ -1,4 +1,4 @@
-# AGENTS.md (DRAFT, S4)
+# AGENTS.md (DRAFT, S5)
 
 ## Work in this repository
 
@@ -8,7 +8,7 @@ the sample and the scalar Wasm target. They send no prompts. Keep
 See `docs/PLAN.md` for the S1 rulings and `SPEC.md` for the open items.
 The S1 live allowance is closed. Keep the gate offline.
 
-## Commands at S4
+## Commands at S5
 
 Run these from the repository root. Use the local `build/langc` so that
 the examples run with this kit. See `PIN` for the tool versions.
@@ -28,9 +28,12 @@ the examples run with this kit. See `PIN` for the tool versions.
 | `build/langc check test/s4/reply.lang` | Check the laws for optional usage counts and final text. |
 | `build/langc eval test/s4/decode.lang tooDeep` | Check the [codec](docs/DATA.md). The result is `Err Review DecodeFault TooLarge`. |
 | `build/langc abi test/s4/text.lang` | The only export is `observedBytes nat`. |
+| `build/langc check test/s5/paths.lang` | Check the nine [Task cells](docs/TASK.md), their boundaries and congruence. |
+| `build/langc bounds test/s5/turns.lang leftRace` | Check the offline bound `P=3 W=20059ms`. |
+| `build/langc mock test/s5/turns.lang leftRace test/s5/tie.world` | The first terminal is `Err Reply Fault Denied`. No live prompt is issued. |
 | `make check-db` | Exercise updates, proof replay, queries and rollback in private directories. |
 | `make probe-hash`, `make probe-db` | Optional timing comparisons on synthetic and checked inputs. See `probe/CAPABILITY.md`. |
-| `make check` | The offline probes, scalar gate, storage checks and S4 data tests must exit 0. Run before handoff. |
+| `make check` | Run the offline probes, scalar gate, storage, data, Task and schedule tests before handoff. |
 
 ## Planned commands
 
@@ -40,9 +43,8 @@ The commands below describe future work from `docs/PLAN.md` sections 2 to 9.
 
 | Slice | Plan |
 |---|---|
-| S5 | Check task paths and evaluate tasks with mock replies. |
 | S6, S7 | Extend `langc build` to emit one `NAME.mjs` with embedded Wasm and a JSPI launcher for Node and Deno. Use mocks in S6. Add the SDKs in S7. |
-| S8 | Use `langc mcp` for the MCP server. |
+| S8 | Add guarded dialogs and use `langc mcp` for the MCP server. |
 | S9 | Run `langc fmt` and `langc check --json` for canonical text, fix hints, counts and static prompt and wall-time bounds. |
 | S11 | Use `langc serve` for the x402 endpoints. |
 

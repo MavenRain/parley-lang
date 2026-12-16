@@ -14,6 +14,20 @@ static int same_column(sqlite3_stmt *st, int i, Blob b) {
   return n == (int)b.len && (!b.len || (data && !memcmp(b.data, data, b.len)));
 }
 
+int verify_budget_row(Store *s, const Key *key, Blob expected) {
+  sqlite3_stmt *st = sql_prepare(s, "SELECT evidence FROM obligation WHERE owner=?1 AND kind='budget'");
+  if (!st) return 0;
+  int rc = bind_key(st, 1, key);
+  if (rc == SQLITE_OK) rc = sqlite3_step(st);
+  if (expected.len) {
+    if (rc == SQLITE_DONE || (rc == SQLITE_ROW && !same_column(st, 0, expected)))
+      db_error(s, "DB_CORRUPT", "stored budget evidence does not match");
+  } else if (rc == SQLITE_ROW) {
+    db_error(s, "DB_CORRUPT", "unexpected budget evidence row");
+  }
+  return sql_done(s, st, rc, "verify budget row");
+}
+
 /* Collision handling must compare the original row, including its type,
    before deciding whether an existing key is reusable. */
 static int definition(Store *s, Node *n) {
@@ -173,9 +187,17 @@ int write_graph(Store *s) {
   }
   for (uint32_t i = 0; i < s->count; ++i) {
     Node *n = &s->nodes[i];
-    if (!n->submitted && !n->changed) continue;
+    if (!n->submitted && !n->changed) {
+      if (n->replay) {
+        s->subject = n->name;
+        if (!verify_budget_row(s, &n->key, n->budget)) return 0;
+      }
+      continue;
+    }
     s->subject = n->name;
-    if ((n->inserted && !evidence(s, n)) || !occurrences(s, n)) return 0;
+    if ((n->inserted ? !evidence(s, n) :
+         ((n->submitted || n->replay) && !verify_budget_row(s, &n->key, n->budget))) ||
+        !occurrences(s, n)) return 0;
   }
   s->subject = "publish";
   return distinct_symbols(s) && seal_snapshot(s) &&

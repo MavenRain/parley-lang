@@ -1,0 +1,5 @@
+def hide : (A : Type 0) -> A -> Task Nat :=
+  fun A a => then (done a) (fun _ => done 0)
+def applyPoly : ((A : Type 0) -> A -> Task Nat) -> Prod (Task Nat) Unit :=
+  fun f => pair (f (Nat -> Nat) (fun k => k)) unit
+def bad : Prod (Task Nat) Unit := applyPoly hide

@@ -89,7 +89,20 @@ typedef enum {
   OP_LENGTH,
   OP_COMPARE,
   OP_DECODE,
+  OP_TASK,
+  OP_DONE,
+  OP_THEN,
+  OP_BOTH,
+  OP_RACE,        /* first on tasks, distinct from product projection */
+  OP_WATCH,
+  OP_TASK_CELL,   /* a checked pair of faces and an interval */
 } Op;
+
+typedef enum {
+  THEN_LEFT, THEN_RIGHT, THEN_ASSOC,
+  BOTH_SWAP, BOTH_ASSOC, BOTH_LEFT, BOTH_RIGHT,
+  FIRST_SWAP, FIRST_ASSOC, TASK_CELL_COUNT
+} TaskCell;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
 typedef enum {
@@ -335,6 +348,8 @@ typedef struct {
   int reflexivity; /* the body is generated from the path endpoints */
   const Value *type;
   const Value *value; /* computed when first used */
+  uint64_t task_params; /* bit i set when leading parameter i feeds Task/done */
+  uint8_t task_params_many;
 } DefInfo;
 
 /* A recorded read distinguishes a syntactic reference from a use of its
@@ -459,6 +474,7 @@ const Core *quote_value(Machine *m, uint32_t level, const Value *v);
 /* Writes V in the surface syntax. NAMES gives the names of the levels below
    NAME_COUNT. */
 int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap);
+int value_print_output(Machine *m, const Value *v, char *buf, size_t cap);
 int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap, int *unprintable);
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field);
 int op_arity_ok(Op op, uint32_t argc);

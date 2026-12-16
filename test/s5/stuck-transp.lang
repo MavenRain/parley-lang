@@ -1,0 +1,3 @@
+cell Idx : Nat -> Type 0 := mkIdx : Idx 0
+def stuckIdx : Idx 0 := transp (fun (i : I) => Idx 0) i0 mkIdx
+def bad : Task Unit := elim (fun (n : Nat) (x : Idx n) => Task Unit) (done unit) stuckIdx

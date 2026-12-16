@@ -7,6 +7,7 @@
 #include "front/data.h"
 #include "front/lexer.h"
 #include "front/parser.h"
+#include "front/task.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -65,6 +66,7 @@ typedef struct {
   const Term *outer_body;
   const Term *outer_refl;
   const Core *outer_path;
+  const Term *task_poly_ok;
 } Checker;
 
 typedef enum {
@@ -101,6 +103,9 @@ typedef enum {
   RULE_HCOMP,
   RULE_NAT2,
   RULE_DATA,
+  RULE_TASK,
+  RULE_TASK_CELL,
+  RULE_STREAM,
   RULE_FLAG_IF,
   RULE_NONZERO,       /* NonZero Nat */
   RULE_NONZERO_OF,    /* nonZero x */
@@ -133,6 +138,22 @@ static const Builtin BUILTINS[] = {
   {"length", 1, RULE_DATA, OP_LENGTH, OP_FAMILY, 0},
   {"compare", 2, RULE_DATA, OP_COMPARE, OP_FAMILY, 0},
   {"decode", 2, RULE_DATA, OP_DECODE, OP_FAMILY, 0},
+  {"Task", 1, RULE_TASK, OP_TASK, OP_TASK, 0},
+  {"done", 1, RULE_TASK, OP_DONE, OP_TASK, 0},
+  {"then", 2, RULE_TASK, OP_THEN, OP_TASK, 0},
+  {"both", 2, RULE_TASK, OP_BOTH, OP_TASK, 0},
+  {"watch", 6, RULE_TASK, OP_WATCH, OP_TASK, 0},
+  {"ask", 3, RULE_TASK, OP_WATCH, OP_TASK, 0},
+  {"TurnStream", 0, RULE_STREAM, OP_WATCH, OP_TASK, 0},
+  {"thenLeft", 4, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, THEN_LEFT},
+  {"thenRight", 2, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, THEN_RIGHT},
+  {"thenAssoc", 6, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, THEN_ASSOC},
+  {"bothSwap", 4, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, BOTH_SWAP},
+  {"bothAssoc", 6, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, BOTH_ASSOC},
+  {"bothLeft", 2, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, BOTH_LEFT},
+  {"bothRight", 2, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, BOTH_RIGHT},
+  {"firstSwap", 3, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, FIRST_SWAP},
+  {"firstAssoc", 4, RULE_TASK_CELL, OP_TASK_CELL, OP_TASK, FIRST_ASSOC},
   {"Flag", 0, RULE_TYPE0, OP_FLAG, OP_NAT, 0},
   {"Unit", 0, RULE_TYPE0, OP_UNIT, OP_NAT, 0},
   {"Prod", 2, RULE_TYPE2, OP_PROD, OP_NAT, 0},
@@ -402,135 +423,167 @@ static int reject_interval(Checker *c, const Value *t) {
 
 static int value_has_univ(Checker *c, const Value *t, uint32_t level, unsigned depth) {
   uint32_t i;
-  if (t == NULL)
-    return 0;
-  if (depth >= CHECK_DEPTH_LIMIT) {
-    FAIL(c, "CHECK_LIMIT", "type inspection is too deep");
-    return 0;
-  }
-  switch (t->kind) {
-  case VAL_UNIV:
-    return 1;
-  case VAL_PI:
-  case VAL_SIGMA:
-    return value_has_univ(c, t->dom, level, depth + 1u) ||
-           value_has_univ(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
-  case VAL_OP:
-  case VAL_STUCK:
-    if (t->op == OP_SYSTEM)
+  for (;;) {
+    if (t == NULL)
       return 0;
-    for (i = 0; i < t->argc; i++)
-      if (value_has_univ(c, t->args[i], level, depth + 1u))
-        return 1;
-    return 0;
-  case VAL_APP:
-    return value_has_univ(c, t->dom, level, depth + 1u) ||
-           value_has_univ(c, t->arg, level, depth + 1u);
-  case VAL_PAPP:
-    if (value_has_univ(c, t->dom, level, depth + 1u) ||
-        value_has_univ(c, t->arg, level, depth + 1u))
+    if (depth >= CHECK_DEPTH_LIMIT) {
+      FAIL(c, "CHECK_LIMIT", "type inspection is too deep");
+      return 0;
+    }
+    switch (t->kind) {
+    case VAL_UNIV:
       return 1;
-    for (i = 0; i < t->argc; i++)
-      if (value_has_univ(c, t->args[i], level, depth + 1u))
+    case VAL_PI:
+    case VAL_SIGMA:
+      return value_has_univ(c, t->dom, level, depth + 1u) ||
+             value_has_univ(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
+    case VAL_OP:
+    case VAL_STUCK: {
+      uint32_t tail;
+      if (t->op == OP_SYSTEM || t->argc == 0u)
+        return 0;
+      tail = t->argc - 1u;
+      for (i = t->argc; i > 0u; i--) {
+        const Value *arg = t->args[i - 1u];
+        if (arg != NULL && arg->kind != VAL_NAT && arg->kind != VAL_TEXT && arg->kind != VAL_VAR &&
+            arg->kind != VAL_UNIV && arg->kind != VAL_IVAL &&
+            !(arg->kind == VAL_OP && arg->argc == 0u)) {
+          tail = i - 1u;
+          break;
+        }
+      }
+      for (i = 0; i < t->argc; i++)
+        if (i != tail && value_has_univ(c, t->args[i], level, depth + 1u))
+          return 1;
+      t = t->args[tail];
+      continue;
+    }
+    case VAL_APP:
+      return value_has_univ(c, t->dom, level, depth + 1u) ||
+             value_has_univ(c, t->arg, level, depth + 1u);
+    case VAL_PAPP:
+      if (value_has_univ(c, t->dom, level, depth + 1u) ||
+          value_has_univ(c, t->arg, level, depth + 1u))
         return 1;
-    return 0;
-  case VAL_LAM:
-    return value_has_univ(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
-  case VAL_PLAM:
-    return value_has_univ(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
-  case VAL_PATHP:
-  case VAL_TEXT:
-  case VAL_NAT:
-  case VAL_VAR:
-  case VAL_IVAL:
+      for (i = 0; i < t->argc; i++)
+        if (value_has_univ(c, t->args[i], level, depth + 1u))
+          return 1;
+      return 0;
+    case VAL_LAM:
+      return value_has_univ(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
+    case VAL_PLAM:
+      return value_has_univ(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
+    case VAL_PATHP:
+    case VAL_TEXT:
+    case VAL_NAT:
+    case VAL_VAR:
+    case VAL_IVAL:
+      return 0;
+    }
     return 0;
   }
-  return 0;
 }
 
 static int value_has_type_ctor(Checker *c, const Value *t, uint32_t level, unsigned depth) {
   uint32_t i;
-  if (t == NULL)
-    return 0;
-  if (depth >= CHECK_DEPTH_LIMIT) {
-    FAIL(c, "CHECK_LIMIT", "type inspection is too deep");
-    return 0;
-  }
-  switch (t->kind) {
-  case VAL_PI: {
-    const Value *cur = t;
-    uint32_t n = 0;
-    int takes_type = 0;
-    while (cur != NULL && cur->kind == VAL_PI) {
-      if (depth + n >= CHECK_DEPTH_LIMIT) {
-        FAIL(c, "CHECK_LIMIT", "type inspection is too deep");
+  for (;;) {
+    if (t == NULL)
+      return 0;
+    if (depth >= CHECK_DEPTH_LIMIT) {
+      FAIL(c, "CHECK_LIMIT", "type inspection is too deep");
+      return 0;
+    }
+    switch (t->kind) {
+    case VAL_PI: {
+      const Value *cur = t;
+      uint32_t n = 0;
+      int takes_type = 0;
+      while (cur != NULL && cur->kind == VAL_PI) {
+        if (depth + n >= CHECK_DEPTH_LIMIT) {
+          FAIL(c, "CHECK_LIMIT", "type inspection is too deep");
+          return 0;
+        }
+        if (value_has_type_ctor(c, cur->dom, level + n, depth + n + 1u))
+          return 1;
+        if (value_has_univ(c, cur->dom, level + n, depth + n + 1u))
+          takes_type = 1;
+        cur = closure_apply(c->m, cur, val_var(c->m, level + n));
+        n++;
+      }
+      if (cur == NULL)
+        return 0;
+      if (takes_type && value_has_univ(c, cur, level + n, depth + n + 1u))
+        return 1;
+      return value_has_type_ctor(c, cur, level + n, depth + n + 1u);
+    }
+    case VAL_SIGMA:
+      return value_has_type_ctor(c, t->dom, level, depth + 1u) ||
+             value_has_type_ctor(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
+    case VAL_PATHP:
+      if (value_has_type_ctor(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u))
+        return 1;
+      for (i = 0; i < 2u; i++)
+        if (value_has_type_ctor(c, pathp_end(c->m, t, i), level, depth + 1u))
+          return 1;
+      return 0;
+    case VAL_OP:
+    case VAL_STUCK: {
+      uint32_t tail;
+      if (t->op == OP_SYSTEM) {
+        for (i = 0; i + 1u < t->argc; i += 2u) {
+          const Value *key = face_norm(c->m, t->args[i]);
+          if (key == NULL)
+            return 0;
+          for (uint32_t k = 0; k < key->conj_count; k++) {
+            const Value *br = val_face(c->m, t->args[i + 1u], &key->conj[k]);
+            if (value_has_type_ctor(c, br, level, depth + 1u))
+              return 1;
+          }
+        }
         return 0;
       }
-      if (value_has_type_ctor(c, cur->dom, level + n, depth + n + 1u))
-        return 1;
-      if (value_has_univ(c, cur->dom, level + n, depth + n + 1u))
-        takes_type = 1;
-      cur = closure_apply(c->m, cur, val_var(c->m, level + n));
-      n++;
-    }
-    if (cur == NULL)
-      return 0;
-    if (takes_type && value_has_univ(c, cur, level + n, depth + n + 1u))
-      return 1;
-    return value_has_type_ctor(c, cur, level + n, depth + n + 1u);
-  }
-  case VAL_SIGMA:
-    return value_has_type_ctor(c, t->dom, level, depth + 1u) ||
-           value_has_type_ctor(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
-  case VAL_PATHP:
-    if (value_has_type_ctor(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u))
-      return 1;
-    for (i = 0; i < 2u; i++)
-      if (value_has_type_ctor(c, pathp_end(c->m, t, i), level, depth + 1u))
-        return 1;
-    return 0;
-  case VAL_OP:
-  case VAL_STUCK:
-    if (t->op == OP_SYSTEM) {
-      for (i = 0; i + 1u < t->argc; i += 2u) {
-        const Value *key = face_norm(c->m, t->args[i]);
-        if (key == NULL)
-          return 0;
-        for (uint32_t k = 0; k < key->conj_count; k++) {
-          const Value *br = val_face(c->m, t->args[i + 1u], &key->conj[k]);
-          if (value_has_type_ctor(c, br, level, depth + 1u))
-            return 1;
+      if (t->argc == 0u)
+        return 0;
+      tail = t->argc - 1u;
+      for (i = t->argc; i > 0u; i--) {
+        const Value *arg = t->args[i - 1u];
+        if (arg != NULL && arg->kind != VAL_NAT && arg->kind != VAL_TEXT && arg->kind != VAL_VAR &&
+            arg->kind != VAL_UNIV && arg->kind != VAL_IVAL &&
+            !(arg->kind == VAL_OP && arg->argc == 0u)) {
+          tail = i - 1u;
+          break;
         }
       }
+      for (i = 0; i < t->argc; i++)
+        if (i != tail && value_has_type_ctor(c, t->args[i], level, depth + 1u))
+          return 1;
+      t = t->args[tail];
+      continue;
+    }
+    case VAL_APP:
+      return value_has_type_ctor(c, t->dom, level, depth + 1u) ||
+             value_has_type_ctor(c, t->arg, level, depth + 1u);
+    case VAL_PAPP:
+      if (value_has_type_ctor(c, t->dom, level, depth + 1u) ||
+          value_has_type_ctor(c, t->arg, level, depth + 1u))
+        return 1;
+      for (i = 0; i < t->argc; i++)
+        if (value_has_type_ctor(c, t->args[i], level, depth + 1u))
+          return 1;
+      return 0;
+    case VAL_LAM:
+      return value_has_type_ctor(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
+    case VAL_PLAM:
+      return value_has_type_ctor(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
+    case VAL_UNIV:
+    case VAL_TEXT:
+    case VAL_NAT:
+    case VAL_VAR:
+    case VAL_IVAL:
       return 0;
     }
-    for (i = 0; i < t->argc; i++)
-      if (value_has_type_ctor(c, t->args[i], level, depth + 1u))
-        return 1;
-    return 0;
-  case VAL_APP:
-    return value_has_type_ctor(c, t->dom, level, depth + 1u) ||
-           value_has_type_ctor(c, t->arg, level, depth + 1u);
-  case VAL_PAPP:
-    if (value_has_type_ctor(c, t->dom, level, depth + 1u) ||
-        value_has_type_ctor(c, t->arg, level, depth + 1u))
-      return 1;
-    for (i = 0; i < t->argc; i++)
-      if (value_has_type_ctor(c, t->args[i], level, depth + 1u))
-        return 1;
-    return 0;
-  case VAL_LAM:
-    return value_has_type_ctor(c, closure_apply(c->m, t, val_var(c->m, level)), level + 1u, depth + 1u);
-  case VAL_PLAM:
-    return value_has_type_ctor(c, closure_apply(c->m, t, val_ivar(c->m, level)), level + 1u, depth + 1u);
-  case VAL_UNIV:
-  case VAL_TEXT:
-  case VAL_NAT:
-  case VAL_VAR:
-  case VAL_IVAL:
     return 0;
   }
-  return 0;
 }
 
 /* A family indexed by data (for example P : Nat -> Type 0) is a
@@ -662,6 +715,7 @@ static int path_ends(Checker *c, const Value *e, const Value *v0, const Value *v
 
 static const Core *elab(Checker *c, const Term *t, const Value *hint, const Value **type);
 static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const Value **type);
+static const Core *eta(Checker *c, const Term *whole, const Value *hint, const Value **type);
 static const Core *checked_annotation(Checker *c, const Term *ann, const Value *dom);
 
 static const Core *check(Checker *c, const Term *t, const Value *want) {
@@ -729,7 +783,7 @@ static int value_is_type0(Checker *c, const Value *t, uint32_t level, unsigned d
       return 1;
     if (t->op == OP_FAMILY)
       return t->inst < c->m->family_count && c->m->families[t->inst].universe == 0u;
-    if (t->op == OP_OPTION || t->op == OP_LIST)
+    if (t->op == OP_OPTION || t->op == OP_LIST || t->op == OP_TASK)
       return t->argc == 1u && value_is_type0(c, t->args[0], level, depth + 1u);
     if (t->op == OP_PROD || t->op == OP_SUM)
       return t->argc == 2u &&
@@ -799,10 +853,14 @@ static int carrier_of(const Value *t, Carrier *carrier, const Value **elem) {
   return 1;
 }
 
-/* SHAPE (Option, List, Sum E or Result _ E) with the element ELEM. */
+static const Value *task_type(Checker *c, const Value *a);
+
+/* SHAPE (Option, List, Sum E, Result _ E or Task) with the element ELEM. */
 static const Value *carried(Checker *c, const Value *shape, const Value *elem) {
   if (shape == NULL)
     return NULL;
+  if (val_is(shape, OP_TASK))
+    return task_type(c, elem);
   if (is_result(c, shape))
     return val_make(c->m, OP_FAMILY, shape->inst, 2u, elem, shape->args[1], NULL);
   return val_is(shape, OP_SUM) ? tyop(c, OP_SUM, 2, shape->args[0], elem, NULL) : tyop(c, shape->op, 1, elem, NULL, NULL);
@@ -865,9 +923,10 @@ static const Core *carried_arg(Call *k, const Term *arg, const Term *fn, const V
     Carrier inf_carrier = CARRIER_OPTION;
     const Value *inf_elem = NULL;
     int inf_result = is_result(c, *type);
+    int inf_task = k->b->rule == RULE_MAP && val_is(*type, OP_TASK);
     dom = lam_domain(c, fn, &small);
     if (dom != NULL &&
-        ((inf_result && small && (inf_elem = (*type)->args[0]) != NULL) ||
+        (((inf_result || inf_task) && small && (inf_elem = (*type)->args[0]) != NULL) ||
          carrier_of(*type, &inf_carrier, &inf_elem)) &&
         !conv_values(c->m, c->level, inf_elem, dom)) {
       Diag saved = *c->m->diag;
@@ -882,10 +941,11 @@ static const Core *carried_arg(Call *k, const Term *arg, const Term *fn, const V
     return x;
   }
   int hint_result = is_result(c, k->hint);
-  if (!hint_result && !carrier_of(k->hint, &carrier, &elem))
+  int hint_task = k->b->rule == RULE_MAP && val_is(k->hint, OP_TASK);
+  if (!hint_result && !hint_task && !carrier_of(k->hint, &carrier, &elem))
     return infer(c, arg, type);
   dom = lam_domain(c, fn, &small);
-  if (dom == NULL || (hint_result && !small))
+  if (dom == NULL || ((hint_result || hint_task) && !small))
     return infer(c, arg, type);
   *type = carried(c, k->hint, dom);
   return check(c, arg, *type);
@@ -896,7 +956,11 @@ static const Core *need_type(Call *k, const char *what) {
 }
 
 static const Core *not_carrier(Call *k, const Value *type) {
-  return nul(FAIL(k->c, "TYPE_MISMATCH", "%s needs Option A, List A, Sum E A or Result A E, found %s", k->b->name, show(k->c, type)));
+  return nul(FAIL(k->c, "TYPE_MISMATCH",
+                  k->b->rule == RULE_MAP
+                    ? "%s needs Option A, List A, Sum E A, Result A E or Task A, found %s"
+                    : "%s needs Option A, List A, Sum E A or Result A E, found %s",
+                  k->b->name, show(k->c, type)));
 }
 
 /* Infers the argument I of K as a path. */
@@ -1123,7 +1187,18 @@ static const Core *rule_part(Call *k) {
   Checker *c = k->c;
   const Value *pt = NULL;
   const Core *p;
-  if (k->hint != NULL) {
+  if (k->b->op == OP_FIRST && k->argc == 2 && val_is(k->outer, OP_TASK)) {
+    /* A projection can itself return a function. Propagate the outer Task
+       type when the first operand cannot infer independently or infers a
+       Task type that differs from the expected Task (for example Fin/NonZero). */
+    p = try_infer(c, k->args[0], &pt);
+    if (!p || (val_is(pt, OP_TASK) && !conv_values(c->m, c->level, pt, k->outer))) {
+      if (c->m->diag->set)
+        return NULL;
+      pt = k->outer;
+      p = check(c, k->args[0], pt);
+    }
+  } else if (k->hint != NULL) {
     Diag saved = *c->m->diag;
     p = try_infer(c, k->args[0], &pt);
     if (p == NULL || (val_is(pt, OP_PROD) && !conv_values(c->m, c->level, pt->args[k->b->part], k->hint))) {
@@ -1132,6 +1207,10 @@ static const Core *rule_part(Call *k) {
       if (p2 != NULL) {
         p = p2;
         pt = pt2;
+      } else if (p == NULL && k->b->op == OP_FIRST && k->argc == 1u &&
+                 k->hint->kind == VAL_PI && val_is(k->hint->dom, OP_TASK)) {
+        *c->m->diag = saved;
+        return eta(c, k->whole, k->hint, &k->type);
       } else if (p == NULL) {
         *c->m->diag = saved;
         p = infer(c, k->args[0], &pt);
@@ -1144,6 +1223,15 @@ static const Core *rule_part(Call *k) {
   }
   if (p == NULL)
     return NULL;
+  if (k->b->op == OP_FIRST && val_is(pt, OP_TASK)) {
+    if (k->argc < 2u && k->hint && k->hint->kind == VAL_PI)
+      return eta(c, k->whole, k->hint, &k->type);
+    if (k->argc < 2u)
+      return nul(FAIL(c, "TYPE_ARITY", "first on tasks needs two competitors"));
+    k->type = pt;
+    k->used = 2;
+    return op3(c, OP_RACE, 0, 2, p, check(c, k->args[1], pt), NULL);
+  }
   if (!val_is(pt, OP_PROD))
     return nul(FAIL(c, "TYPE_MISMATCH", "%s needs a pair, found a term of type %s", k->b->name, show(c, pt)));
   if (!reject_interval(c, pt->args[k->b->part]))
@@ -1387,6 +1475,8 @@ static const Core *rule_elim(Call *k) {
   st = motive_domain(c, pt, &d);
   if (st == NULL)
     return NULL;
+  if (val_is(st, OP_TASK))
+    return nul(FAIL(c, "TASK_COHERENCE", "elim cannot observe the point constructors of Task"));
   if (val_is(st, OP_FAMILY) && c->m->families[st->inst].block_count == 1u)
     return elim_on_family(k, cores[0], pt, st, d);
   if (d != 0u || (!val_is(st, OP_SUM) && !val_is(st, OP_UNIT)))
@@ -1434,6 +1524,70 @@ static const Core *rule_pure(Call *k) {
   return op3(k->c, OP_PURE, carrier, 1, check(k->c, k->args[0], a), NULL, NULL);
 }
 
+/* Task sugar points at fixed, checked domain definitions. In particular
+   a user definition cannot supply the faces of a primitive path. */
+static const Core *task_domain(Checker *c, const char *name, const Value **type) {
+  uint32_t i = find_def(c->m, name);
+  if (i == NO_DEF || c->m->defs[i].origin != ORIGIN_DOMAIN)
+    return nul(FAIL(c, "DOMAIN_FAMILY", "missing checked domain definition %s", name));
+  machine_read_def(c->m, i, USE_REFERENCE);
+  *type = c->m->defs[i].type;
+  return core_index(c, CORE_GLOBAL, i);
+}
+
+static const Value *task_type(Checker *c, const Value *a) {
+  if (!a || !task_data(c->m, a, 1)) return NULL;
+  if (!value_is_type0(c, a, c->level, 0)) {
+    FAIL(c, "TYPE_MISMATCH", "the result of a Task must belong to Type 0");
+    return NULL;
+  }
+  return tyop(c, OP_TASK, 1, a, NULL, NULL);
+}
+
+/* Infer under one or two known domains, retaining explicit annotations
+   in the checked core. As in fn_into, compare two fresh instances before
+   using an inferred result outside its binder. */
+static const Core *task_fn(Checker *c, const Term *t, const Value *a, const Value *b,
+                           const Value *hint, const Value **res) {
+  Machine *m = c->m;
+  if (!a) return NULL;
+  if (hint) {
+    *res = hint;
+    const Value *ret = b ? val_arrow(m, b, hint) : hint;
+    return ret ? check(c, t, val_arrow(m, a, ret)) : NULL;
+  }
+  if (t->kind != TERM_LAM) {
+    const Value *ft = NULL;
+    const Core *v = fn_into(c, t, a, NULL, &ft);
+    if (!v) return NULL;
+    if (!b) {
+      *res = ft;
+      return v;
+    }
+    if (!ft || ft->kind != VAL_PI)
+      return nul(FAIL(c, "TYPE_MISMATCH", "the final observer takes state and a turn result"));
+    *res = closure_apply(m, ft, val_var(m, c->level));
+    if (!*res || !conv_values(m, c->level + 2u, *res, closure_apply(m, ft, val_var(m, c->level + 1u))))
+      return nul(FAIL(c, "TYPE_MISMATCH", "dependent observer result"));
+    return expect(c, ft, val_arrow(m, b, *res)) ? v : NULL;
+  }
+  const Core *ann = NULL;
+  if (t->left) {
+    uint64_t level;
+    ann = check_type(c, t->left, &level);
+    if (!ann || !expect(c, here(c, ann), a)) return NULL;
+  }
+  if (!push(c, t->name, a)) return NULL;
+  const Core *body = b ? task_fn(c, t->right, b, NULL, NULL, res) : infer(c, t->right, res);
+  const Core *ty = body && *res && reject_interval(c, *res) ? quote_value(m, c->level, *res) : NULL;
+  pop(c);
+  if (!ty) return NULL;
+  const Env *env = env_push(m, c->env, val_var(m, c->level + 1u));
+  if (!env || !conv_values(m, c->level + 2u, *res, eval_core(m, env, ty)))
+    return nul(FAIL(c, "TYPE_MISMATCH", "Task continuations require a non-dependent result"));
+  return core_bind(c, CORE_LAM, t->name, ann, body);
+}
+
 /* map f m */
 static const Core *rule_map(Call *k) {
   Checker *c = k->c;
@@ -1447,6 +1601,16 @@ static const Core *rule_map(Call *k) {
   const Core *f;
   if (x == NULL)
     return NULL;
+  if (val_is(mt, OP_TASK)) {
+    const Value *ft = NULL;
+    a = mt->args[0];
+    f = task_fn(c, k->args[0], a, NULL, val_is(k->hint, OP_TASK) ? k->hint->args[0] : NULL, &b);
+    if (!f || !(k->type = task_type(c, b))) return NULL;
+    const Core *fn = task_domain(c, "mapTask", &ft);
+    fn = core_app(c, fn, quote_value(c->m, c->level, a));
+    fn = core_app(c, fn, quote_value(c->m, c->level, b));
+    return core_app(c, core_app(c, fn, f), x);
+  }
   if (is_result(c, mt)) {
     /* The checked hint establishes that B belongs to Type 0. */
     if (!k->hint) return need_type(k, "Result B E");
@@ -2145,6 +2309,8 @@ static const Core *rule_fold(Call *k) {
   const Value *st = NULL;
   const Core *s = try_infer(c, k->args[k->argc - 1u], &st);
   uint32_t fam = val_is(st, OP_FAMILY) ? st->inst : NO_FAMILY;
+  if (s && val_is(st, OP_TASK))
+    return nul(FAIL(c, "TASK_COHERENCE", "fold cannot observe the point constructors of Task"));
   if (s != NULL && fam != NO_FAMILY) {
     /* The constructor slots of a block are reserved before its
        constructors are checked, so the test is the block. */
@@ -2250,8 +2416,9 @@ static const Core *rule_cong(Call *k) {
   {
     const Value *e0 = pathp_end(c->m, pt, 0);
     const Value *e1 = pathp_end(c->m, pt, 1);
-    const Value *cod = closure_apply(c->m, ft, path_apply(c->m, pv, i, e0, e1));
-    if (cod == NULL || !reject_interval(c, cod))
+    const Value *pi = path_apply(c->m, pv, i, e0, e1);
+    const Value *cod = closure_apply(c->m, ft, pi);
+    if (cod == NULL || !reject_interval(c, cod) || !apply_value(c->m, fv, pi))
       return NULL;
     line = quote_value(c->m, c->level + 1u, cod);
     k->type = here(c, core_ends(c, CORE_PATHP, pt->name, NULL, line, quote_value(c->m, c->level, apply_value(c->m, fv, e0)), quote_value(c->m, c->level, apply_value(c->m, fv, e1))));
@@ -3026,8 +3193,159 @@ static const Core *rule_data(Call *k) {
   return op == OP_APPEND ? check_data_premise(c, t) : t;
 }
 
+static const Core *rule_watch(Call *k) {
+  Checker *c = k->c;
+  Machine *m = c->m;
+  const Value *s = NULL, *r = NULL;
+  const Core *args[6];
+  args[0] = check(c, k->args[0], data_type(m, "Agent"));
+  args[1] = args[0] ? check(c, k->args[1], data_type(m, "Prompt")) : NULL;
+  args[2] = args[1] ? check(c, k->args[2], data_type(m, "Limits")) : NULL;
+  if (!args[2]) return NULL;
+  const Value *end = turn_result_type(m);
+  if (!end) return NULL;
+  if (k->b->arity == 3u) {
+    const Value *type = NULL;
+    const Core *fn = task_domain(c, "askTask", &type);
+    k->type = task_type(c, end);
+    for (uint32_t i = 0; i < 3; ++i) fn = core_app(c, fn, args[i]);
+    return k->type ? fn : NULL;
+  }
+  args[3] = infer(c, k->args[3], &s);
+  if (!args[3] || !task_data(m, s, 0)) return NULL;
+  const Value *event = data_type(m, "Event");
+  if (!event) return NULL;
+  args[4] = check(c, k->args[4], val_arrow(m, s, val_arrow(m, event, s)));
+  if (!args[4]) return NULL;
+  args[5] = task_fn(c, k->args[5], s, end,
+                    val_is(k->hint, OP_TASK) ? k->hint->args[0] : NULL, &r);
+  if (!args[5] || !task_data(m, r, 0)) return NULL;
+  k->type = tyop(c, OP_TASK, 1, r, NULL, NULL);
+  return core_op(c, OP_WATCH, 0, 0, args, 6);
+}
+
+static const Core *rule_task(Call *k) {
+  Checker *c = k->c;
+  const Value *hint = val_is(k->hint, OP_TASK) ? k->hint : NULL;
+  const Value *a = NULL, *b = NULL;
+  const Core *x, *y;
+  Op op = k->b->op;
+  if (op == OP_TASK) {
+    x = check(c, k->args[0], val_univ(c->m, 0));
+    if (!x || !task_data(c->m, here(c, x), 1)) return NULL;
+    k->type = val_univ(c->m, 0);
+    return op3(c, OP_TASK, 0, 1, x, NULL, NULL);
+  }
+  if (op == OP_WATCH) return rule_watch(k);
+  if (op == OP_DONE) {
+    if (hint) {
+      a = hint->args[0];
+      x = check(c, k->args[0], a);
+    } else x = infer(c, k->args[0], &a);
+    if (!x || !(k->type = task_type(c, a))) return NULL;
+    /* Keep the type through specialization, even if this result is
+       immediately discarded by an enclosing continuation. */
+    return op3(c, OP_DONE, 0, 2, quote_value(c->m, c->level, a), x, NULL);
+  }
+  if (op == OP_BOTH && hint && val_is(hint->args[0], OP_PROD)) {
+    a = task_type(c, hint->args[0]->args[0]);
+    b = task_type(c, hint->args[0]->args[1]);
+    if (!a || !b) return NULL;
+  }
+  x = a ? check(c, k->args[0], a) : infer(c, k->args[0], &a);
+  if (!x) return NULL;
+  if (!val_is(a, OP_TASK))
+    return nul(FAIL(c, "TYPE_MISMATCH", "%s expects a task, found %s", k->b->name, show(c, a)));
+  if (op == OP_THEN) {
+    if (!hint && is_builtin_var(c, k->args[1], "done")) hint = a;
+    y = task_fn(c, k->args[1], a->args[0], NULL, hint, &b);
+  } else y = b ? check(c, k->args[1], b) : infer(c, k->args[1], &b);
+  if (!y) return NULL;
+  if (!val_is(b, OP_TASK))
+    return nul(FAIL(c, "TYPE_MISMATCH", "%s needs a Task result", k->b->name));
+  k->type = op == OP_THEN ? b :
+    task_type(c, tyop(c, OP_PROD, 2, a->args[0], b->args[0], NULL));
+  return k->type ? op3(c, op, 0, 2, x, y, NULL) : NULL;
+}
+
+/* Carry the domain application in core, so the telescope arguments and
+   both symbolic faces survive storage. */
+static const Core *task_faces(Call *k, const Value **element) {
+  Checker *c = k->c;
+  Machine *m = c->m;
+  char name[48];
+  snprintf(name, sizeof name, "%sFaces", k->b->name);
+  const Value *t = NULL;
+  const Core *pair = task_domain(c, name, &t);
+  if (!pair) return NULL;
+  for (uint32_t i = 0; i < k->b->arity; ++i) {
+    if (!t || t->kind != VAL_PI)
+      return nul(FAIL(c, "DOMAIN_FAMILY", "invalid telescope for %s", name));
+    const Core *arg = check(c, k->args[i], t->dom);
+    if (!arg) return NULL;
+    if (t->dom->kind == VAL_UNIV && !task_data(m, here(c, arg), 1)) return NULL;
+    t = apply_term_lazy(m, t, c->env, arg);
+    pair = core_app(c, pair, arg);
+  }
+  if (!val_is(t, OP_PROD) || !val_is(t->args[0], OP_TASK) || !expect(c, t->args[0], t->args[1]))
+    return nul(FAIL(c, "DOMAIN_FAMILY", "invalid Task faces for %s", name));
+  if (!task_data(m, t->args[0]->args[0], 1)) return NULL;
+  *element = t->args[0];
+  return pair;
+}
+
+static const Core *rule_task_cell(Call *k) {
+  Checker *c = k->c;
+  Machine *m = c->m;
+  const Value *element = NULL;
+  if (k->hint && k->hint->kind == VAL_PATHP) {
+    /* Elaborate a checked cell under an anonymous interval binder. Its
+       line and argument types are ordinary conversion obligations. Only
+       the two outer faces can use the replayable endpoint obligation. */
+    if (!push_interval(c, NULL)) return NULL;
+    const Core *pair = task_faces(k, &element);
+    int ok = pair && expect(c, element, closure_apply(m, k->hint, c->env->value));
+    pop(c);
+    if (!ok) return NULL;
+    const Core *body = op3(c, OP_TASK_CELL, k->b->part, 2, pair, core_index(c, CORE_VAR, 0), NULL);
+    int outer = c->outer_body == k->whole;
+    unsigned char mode = m->reading;
+    if (outer) m->reading = USE_ENDPOINT;
+    for (uint32_t side = 0; ok && side < 2; ++side) {
+      const Value *v = at(c, body, val_iend(m, side));
+      const Value *want = pathp_end(m, k->hint, side);
+      ok = v && want && conv_values(m, c->level, v, want);
+      if (!ok) FAIL(c, "TYPE_MISMATCH", "%s does not have the declared face at i%u", k->b->name, side);
+    }
+    m->reading = mode;
+    if (!ok) return NULL;
+    k->type = k->hint;
+    const Core *path = core_bind(c, CORE_PLAM, "i", NULL, body);
+    if (outer) c->outer_path = path;
+    return path;
+  }
+  /* Without a hint the faces must also appear outside the binder in
+     the inferred path type. Bind the checked pair to avoid capture. */
+  const Core *pair = task_faces(k, &element);
+  if (!pair) return NULL;
+  const Core *left = op3(c, OP_FIRST, 0, 1, pair, NULL, NULL);
+  const Core *right = op3(c, OP_SECOND, 0, 1, pair, NULL, NULL);
+  k->type = here(c, core_ends(c, CORE_PATHP, "_", NULL,
+                              quote_value(m, c->level + 1u, element), left, right));
+  const Core *body = op3(c, OP_TASK_CELL, k->b->part, 2,
+                         core_index(c, CORE_VAR, 1), core_index(c, CORE_VAR, 0), NULL);
+  return core_app(c, core_bind(c, CORE_LAM, "faces", NULL,
+                   core_bind(c, CORE_PLAM, "i", NULL, body)), pair);
+}
+
 static const Core *rule(Call *k) {
   switch (k->b->rule) {
+  case RULE_TASK:
+    return rule_task(k);
+  case RULE_TASK_CELL:
+    return rule_task_cell(k);
+  case RULE_STREAM:
+    return nul(FAIL(k->c, "TASK_SCOPE", "TurnStream is private to watch"));
   case RULE_DATA:
     return rule_data(k);
   case RULE_TYPE0:
@@ -3374,22 +3692,34 @@ static const Core *eta(Checker *c, const Term *whole, const Value *hint, const V
   lam->kind = TERM_LAM;
   lam->name = name;
   lam->right = app;
-  return check_lam(c, lam, hint, type);
+  const Term *saved_poly = c->task_poly_ok;
+  if (saved_poly == whole) c->task_poly_ok = lam;
+  const Core *res = check_lam(c, lam, hint, type);
+  c->task_poly_ok = saved_poly;
+  return res;
 }
 
 /* Applies K of type TY to ARGS, one by one. */
-static const Core *apply_rest(Checker *c, const Core *k, const Value *ty, const Term *const *args, uint32_t argc, const Value *hint, const Value **type) {
+static const Core *apply_rest(Checker *c, const Core *k, const Value *ty, const Term *const *args, uint32_t argc, const Value *hint, const Value **type, int allow_poly) {
+  const Core *head = k;
   uint32_t i;
   for (i = 0; i < argc && k != NULL; i++) {
     const Core *a;
     if (ty == NULL || ty->kind != VAL_PI)
       return nul(FAIL(c, "TYPE_NOT_FUNCTION", "a term of type %s is applied to an argument", show(c, ty)));
     a = check(c, args[i], ty->dom);
+    if (a != NULL && ty->dom != NULL && ty->dom->kind == VAL_UNIV &&
+        core_term_task_param(c->m, head, i) && !task_data(c->m, here(c, a), 1))
+      return NULL;
     ty = apply_term_lazy(c->m, ty, c->env, a);
     k = core_app(c, k, a);
+    if (k && val_is(ty, OP_TASK) && !task_data(c->m, ty->args[0], 1)) return NULL;
   }
   *type = ty;
-  return finish(c, k, hint, type);
+  k = finish(c, k, hint, type);
+  if (k != NULL && !allow_poly && core_has_unapplied_task_params(c->m, k, *type, 0u))
+    return nul(FAIL(c, "TASK_SCOPE", "a polymorphic Task definition must be applied to its type arguments"));
+  return k;
 }
 
 static const Core *var_core(Checker *c, const char *name, const Value **type) {
@@ -3416,10 +3746,19 @@ static const Core *var_core(Checker *c, const char *name, const Value **type) {
   return nul(FAIL(c, "NAME_UNKNOWN", "unknown name %s", name));
 }
 
-static const Core *apply_term(Checker *c, const Term *head, const Term *const *args, uint32_t argc, const Value *hint, const Value **type) {
+static const Core *apply_term(Checker *c, const Term *whole, const Term *head, const Term *const *args, uint32_t argc, const Value *hint, const Value **type) {
   const Value *ty = NULL;
-  const Core *k = head->kind == TERM_VAR ? var_core(c, head->name, &ty) : infer(c, head, &ty);
-  return apply_rest(c, k, ty, args, argc, hint, type);
+  const Core *k;
+  int allow_poly = c->task_poly_ok == whole;
+  if (head->kind == TERM_VAR) {
+    k = var_core(c, head->name, &ty);
+  } else {
+    const Term *saved_poly = c->task_poly_ok;
+    if (argc > 0u) c->task_poly_ok = head;
+    k = infer(c, head, &ty);
+    c->task_poly_ok = saved_poly;
+  }
+  return apply_rest(c, k, ty, args, argc, hint, type, allow_poly);
 }
 
 /* REFUSE_PARTIAL site 2: a checked kit word
@@ -3476,7 +3815,7 @@ static const Core *apply_known(Checker *c, const Term *whole, const Head *h, con
   core = known_core(&k, h);
   if (core != NULL && argc == k.used && !partial_result_ok(c, h, k.type, hint))
     return NULL;
-  return apply_rest(c, core, k.type, args + k.used, argc - k.used, hint, type);
+  return apply_rest(c, core, k.type, args + k.used, argc - k.used, hint, type, c->task_poly_ok == whole);
 }
 
 static const Core *elab_spine(Checker *c, const Term *t, const Value *hint, const Value **type) {
@@ -3498,7 +3837,7 @@ static const Core *elab_spine(Checker *c, const Term *t, const Value *hint, cons
     args[--i] = head->right;
   if (!resolve_head(c, head, &h))
     return NULL;
-  return h.kind == HEAD_TERM ? apply_term(c, head, args, argc, hint, type) : apply_known(c, t, &h, args, argc, hint, type);
+  return h.kind == HEAD_TERM ? apply_term(c, t, head, args, argc, hint, type) : apply_known(c, t, &h, args, argc, hint, type);
 }
 
 /* Retain the checked syntax before conversion erases law-only references. */
@@ -3700,14 +4039,18 @@ static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const
     return check_plam(c, t, hint, type);
   if (hint->kind != VAL_PI)
     return nul(FAIL(c, "TYPE_MISMATCH", "a function is not a term of type %s", show(c, hint)));
+  int allow_poly = c->task_poly_ok == t;
+  const Term *saved_poly = c->task_poly_ok;
   if (t->left != NULL) {
     const Term *saved_body = c->outer_body;
     const Term *saved_refl = c->outer_refl;
     c->outer_body = NULL;
     c->outer_refl = NULL;
+    c->task_poly_ok = NULL;
     ann = checked_annotation(c, t->left, hint->dom);
     c->outer_body = saved_body;
     c->outer_refl = saved_refl;
+    c->task_poly_ok = saved_poly;
     if (ann == NULL)
       return NULL;
   }
@@ -3734,10 +4077,12 @@ static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const
   if (!push(c, t->name, hint->dom))
     return NULL;
   if (c->outer_body == t) c->outer_body = t->right;
+  c->task_poly_ok = allow_poly ? t->right : NULL;
   int spec = cases > 0u && (c->m->reads != NULL || c->m->family_reads != NULL);
   if (spec) c->m->speculative++;
   body = check(c, t->right, closure_apply(c->m, hint, c->env->value));
   if (spec) c->m->speculative--;
+  c->task_poly_ok = saved_poly;
   pop(c);
   /* finAll: the ordinary check failed on a Fin n domain (literal n), so
      check each case. The ordinary core stays when the ordinary check passes. */
@@ -3756,10 +4101,17 @@ static const Core *check_lam(Checker *c, const Term *t, const Value *hint, const
     }
     c->outer_refl = NULL;
     c->outer_body = NULL;
+    c->task_poly_ok = NULL;
     body = check_fin_all(c, t, hint, cases);
+    c->task_poly_ok = saved_poly;
   }
   *type = hint;
-  return core_bind(c, CORE_LAM, t->name, ann, body);
+  {
+    const Core *res = core_bind(c, CORE_LAM, t->name, ann, body);
+    if (res != NULL && !allow_poly && core_has_unapplied_task_params(c->m, res, *type, 0u))
+      return nul(FAIL(c, "TASK_SCOPE", "a polymorphic Task function must be applied to its type arguments"));
+    return res;
+  }
 }
 
 static const Core *infer_lam(Checker *c, const Term *t, const Value **type) {
@@ -3769,15 +4121,22 @@ static const Core *infer_lam(Checker *c, const Term *t, const Value **type) {
   const Core *body;
   const Core *quoted;
   const Core *ann;
+  int allow_poly = c->task_poly_ok == t;
+  const Term *saved_poly = c->task_poly_ok;
   if (t->left == NULL)
     return nul(FAIL(c, "TYPE_INFER", "fun %s => ... needs a binder type here", t->name));
   if (is_interval(c, t->left))
     return infer_plam(c, t, type);
+  c->task_poly_ok = NULL;
   ann = check_type(c, t->left, &level);
   dom = here(c, ann);
-  if (!push(c, t->name, dom))
+  if (!push(c, t->name, dom)) {
+    c->task_poly_ok = saved_poly;
     return NULL;
+  }
+  c->task_poly_ok = allow_poly ? t->right : NULL;
   body = infer(c, t->right, &bt);
+  c->task_poly_ok = saved_poly;
   if (body != NULL && !reject_interval(c, bt)) {
     pop(c);
     return NULL;
@@ -3785,7 +4144,12 @@ static const Core *infer_lam(Checker *c, const Term *t, const Value **type) {
   quoted = body == NULL ? NULL : quote_value(c->m, c->level, bt);
   pop(c);
   *type = val_closure(c->m, VAL_PI, t->name, dom, c->env, quoted);
-  return core_bind(c, CORE_LAM, t->name, ann, body);
+  {
+    const Core *res = core_bind(c, CORE_LAM, t->name, ann, body);
+    if (res != NULL && !allow_poly && core_has_unapplied_task_params(c->m, res, *type, 0u))
+      return nul(FAIL(c, "TASK_SCOPE", "a polymorphic Task function must be applied to its type arguments"));
+    return res;
+  }
 }
 
 /* (x : A) -> B and Sigma (x : A) B. */
@@ -3813,6 +4177,13 @@ static const Core *elab_papp(Checker *c, const Term *t, const Value *hint, const
     return nul(FAIL(c, "TYPE_MISMATCH", "@ needs a path of type PathP L a b, found a term of type %s", show(c, pt)));
   r = check(c, t->right, interval_type(c));
   *type = r == NULL ? NULL : closure_apply(c->m, pt, here(c, r));
+  /* A direct Task constructor already carries its symbolic faces in
+     this context. Quoting their normal forms here would bake the old
+     operands into the stored proof and lose endpoint replay. */
+  if (val_is(*type, OP_TASK) && pt->env == c->env && pt->path_ends && !pt->path_ends->opaque &&
+      pt->path_ends->cores[0] && pt->path_ends->cores[1])
+    return finish(c, core_ends(c, CORE_PAPP, NULL, p, r, pt->path_ends->cores[0],
+                               pt->path_ends->cores[1]), hint, type);
   return finish(c, core_ends(c, CORE_PAPP, NULL, p, r, quote_value(c->m, c->level, pathp_end(c->m, pt, 0)), quote_value(c->m, c->level, pathp_end(c->m, pt, 1))), hint, type);
 }
 
@@ -4667,6 +5038,7 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
   info->annotation = syntax_type;
   info->type = tv;
   info->value = NULL;
+  def_compute_task_params(m, info);
   m->def_count++;
   return 1;
 }
@@ -4726,15 +5098,20 @@ static int check_def(Checker *c, const Decl *d) {
   const Value *tv = NULL;
   const Core *body;
   if (d->type) {
+    c->task_poly_ok = NULL;
     t = check_type(c, d->type, &level);
     c->m->reading = USE_ANNOTATION;
     tv = here(c, t);
     c->m->reading = USE_CONVERSION;
     c->outer_refl = c->m->reads ? plain_refl(d->body) : NULL;
     c->outer_body = c->m->reads ? d->body : NULL;
+    c->task_poly_ok = d->body;
     body = check(c, d->body, tv);
+    c->task_poly_ok = NULL;
   } else {
+    c->task_poly_ok = d->body;
     body = infer(c, d->body, &tv);
+    c->task_poly_ok = NULL;
     if (!body || !tv || !reject_interval(c, tv)) return 0;
     t = quote_value(c->m, 0u, tv);
     if (!t || c->m->diag->set) return 0;

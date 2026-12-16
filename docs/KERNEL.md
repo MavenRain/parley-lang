@@ -2,10 +2,12 @@
 
 The unit of admission is the full source file with its embedded domain.
 `build/langc check FILE` checks every declaration and proves each scalar
-entry safe. The same check runs before `eval`, `ir`, `abi` and `build`.
+entry safe. It derives the [S5 Task bounds](TASK.md#static-bounds)
+before running `eval`, `bounds`, `mock`, `ir`, `abi` or `build`.
 Checking a library does not make every library value an executable.
 S3 adds [storage](STORAGE.md). S4 adds [checked data](DATA.md).
-There is no prompt ABI.
+S5 adds [Task path cells and their offline interpretation](TASK.md).
+There is no prompt ABI. Only a scalar can become a Wasm export.
 
 ## Port record
 
@@ -53,7 +55,7 @@ Only the file commands emit or run code.
 **Data.** A Text literal carries immutable UTF-8 bytes and a byte count.
 Conversion uses the full span, including embedded zeroes. Transport and
 composition use the discrete rules. The checker proves append capacity,
-validates every Limits and Agent construction and checks all arms of a
+validates every Limits, InputLimits and Agent construction and checks all arms of a
 decoder target. `pure`, `map` and `bind` for Result elaborate to checked
 definitions. The evaluator can normalize these terms before lowering.
 An open text or decode operation left in a scalar entry fails with

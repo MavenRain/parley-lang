@@ -1,0 +1,2 @@
+def bad : (Flag -> Flag) -> Limits -> Task (Result Reply Fault) := fun _ l =>
+  ask (Pi "mock" ReadOnly) (prompt "x") l

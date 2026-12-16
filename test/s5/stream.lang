@@ -1,0 +1,1 @@
+def leak : TurnStream -> Unit := fun _ => unit

@@ -1,0 +1,1 @@
+def lifted := fun (A : Type 1) (x : A) => done (pair x x)

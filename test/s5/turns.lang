@@ -1,0 +1,113 @@
+-- An offline world refers only to these checked values.
+def bot := Codex "mock" ReadOnly
+def a := prompt "A"
+def b := prompt "B"
+def c := prompt "C"
+def lim := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def noNotices := limits (millis 10) (bytes 12) (bytes 0) 0 (millis 1)
+def maxNotices := limits (millis 10) (bytes 12) (bytes 4) 4096 (millis 1)
+def narrowNotices := limits (millis 10) (bytes 12) (bytes 1) 1 (millis 1)
+def emptyUsage := counts none none none none none
+def final := reply "final" emptyUsage
+def other := reply "other" (counts (some 0) (some 7) none none none)
+def okA := Ok Reply Fault final
+def okB := Ok Reply Fault other
+def exact := Ok Reply Fault (reply "123456789012" emptyUsage)
+def large := Ok Reply Fault (reply "1234567890123" emptyUsage)
+def refused := Err Reply Fault Refused
+def timed := Err Reply Fault TimedOut
+def over := Err Reply Fault Over
+def limited := Err Reply Fault Limited
+def denied := Err Reply Fault Denied
+def unavailable := Err Reply Fault Unavailable
+def cancelled := Err Reply Fault Cancelled
+def broken := Err Reply Fault (Broken Transport)
+def malformed := Err Reply Fault (Broken MalformedReply)
+def lost := Err Reply Fault (Broken LostSession)
+def process := Err Reply Fault (Broken ProcessExit)
+def unknown := Err Reply Fault (Broken UnknownReason)
+def d1 := Delta "é"
+def replaced := Snapshot "x"
+def d2 := Delta "水"
+def tool := Tool (pair WriteTool Failed)
+def wide := Snapshot "12345"
+def exactEvent := Delta "🚲"
+def emptyDelta := Delta ""
+def expectedEvents : List Event := [tool, d2, replaced, d1]
+def expectedTool := some (pair WriteTool Failed)
+
+def x := ask bot a lim
+def y := ask bot b lim
+def z := ask bot c lim
+def one := ask bot a noNotices
+def full := ask bot a maxNotices
+def narrow := ask bot a narrowNotices
+def two := both x y
+def reverseTwo : Task (Prod (Result Reply Fault) (Result Reply Fault)) :=
+  map (fun p => pair (second p) (first p)) (both y x)
+def race := first x y
+def backwards := first y x
+def leftRace := first race z
+def rightRace := first x (first y z)
+def reorderedRace := first (first z x) y
+def nested := both (first y x) z
+def duplicate := both x x
+def swapDuplicate : Task (Prod (Result Reply Fault) (Result Reply Fault)) :=
+  map (fun p => pair (second p) (first p)) (both x x)
+def repeated := first x x
+def follow : Result Reply Fault -> Task (Result Reply Fault) :=
+  fun r => fold (fun _ => y) (fun _ => z) r
+def recovered := then x follow
+def sequentialLeft := then (then x follow) follow
+def sequentialRight : Task (Result Reply Fault) :=
+  then x (fun r => then (follow r) follow)
+def unitLeft := then (done okA) follow
+def unitRight : Task (Result Reply Fault) := then x done
+def bothUnitLeft : Task (Result Reply Fault) := map second (both (done unit) x)
+def bothUnitRight : Task (Result Reply Fault) := map first (both x (done unit))
+def joined := both x (both y z)
+def regrouped : Task (Prod (Result Reply Fault) (Prod (Result Reply Fault) (Result Reply Fault))) :=
+  map (fun p => pair (first (first p)) (pair (second (first p)) (second p))) (both (both x y) z)
+def afterRace := then (first x y) follow
+def early := first x (then y follow)
+def immediate := first (done denied) (then x follow)
+def pureLeft := first (done Limited) (done Refused)
+def pureRight := first (done Refused) (done Limited)
+def emptyTurn := done unit
+
+-- Retain notices here in reverse order to make the fold visible.
+def record : List Event -> Event -> List Event := fun seen ev => cons ev seen
+def finish : List Event -> Result Reply Fault -> Prod (List Event) (Result Reply Fault) :=
+  fun seen r => pair seen r
+def initial : List Event := nil
+def watched := watch bot a lim initial record finish
+def ignoreEvents : Unit -> Event -> Unit := fun _ _ => unit
+def keepEnd : Unit -> Result Reply Fault -> Result Reply Fault := fun _ r => r
+def request := watch bot a lim unit ignoreEvents keepEnd
+def watchLaw : (agent : Agent) -> (p : Prompt) -> (l : Limits) ->
+  Path (Task (Result Reply Fault)) (ask agent p l)
+    (watch agent p l unit ignoreEvents keepEnd) := fun agent p l => refl
+def emptyLaw : (r : Result Reply Fault) ->
+  Path (Prod (List Event) (Result Reply Fault)) (finish initial r) (pair nil r) :=
+  fun r => refl
+def stepLaw : (e : Event) -> (es : List Event) -> (r : Result Reply Fault) ->
+  Path (Prod (List Event) (Result Reply Fault))
+    (finish (record es e) r) (pair (cons e es) r) := fun e es r => refl
+def lastEvent : Event -> Option (Prod Kind Phase) :=
+  fun e => fold (fun _ => none) (fun _ => none) (fun t => some t) e
+def noticeTask := watch bot b lim (lastEvent d1)
+  (fun _ e => lastEvent e) (fun t _ => t)
+def onEnd : Result Reply Fault -> Text := fun r => fold text (fun _ => "fault") r
+def finalOnly : Task Text := map onEnd x
+def readReply : Result Reply Fault -> Task (Result Reply Fault) :=
+  fun r => ask bot (prompt (onEnd r)) lim
+def fromReply := then x readReply
+def finalPrompt := prompt "final"
+def sameOutcome : Path (Task (Result Reply Fault)) (first x y) (first y x) :=
+  firstSwap (Result Reply Fault) x y
+def atEnd := sameOutcome @ i1
+def hiddenPair := pair unit race
+def template : (A : Type 0) -> Task A -> Task A := fun A t => then t done
+def wrapped := template (Result Reply Fault) x
+def wrappedLaw : Path (Task (Result Reply Fault)) wrapped x :=
+  thenRight (Result Reply Fault) x

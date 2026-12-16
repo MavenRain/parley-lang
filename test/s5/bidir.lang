@@ -1,0 +1,21 @@
+def raceFin : Task (Fin 3) := first (done 0) (done 1)
+def raceNz : Task (NonZero Nat) := first (done 1) (done 2)
+def raceOptFin : Task (Option (Fin 3)) := first (done (some 0)) (done none)
+def racePartial : Task (List Nat) -> Task (List Nat) := first (done nil)
+def lawRaceFin : Path (Task (Fin 3)) (first (done 0) (done 1)) (first (done 1) (done 0)) :=
+  firstSwap (Fin 3) (done 0) (done 1)
+def pairFn : Task (List Nat) -> Task (List Nat) := first (pair (fun t => t) unit)
+def m1 : Task Nat := map (fun (xs : List Nat) => 0) (done nil)
+def m2 : Task Nat := map (fun (k : Fin 3) => finValue 3 k) (done 0)
+def m2Infer := map (fun (k : Fin 3) => finValue 3 k) (done 0)
+def m3 : Task Nat := map (fun (k : NonZero Nat) => nonZeroValue k) (done 1)
+def m4 : Task Nat := map (fun (o : Option Nat) => option 0 (fun n => n) o) (done none)
+def constNat : Nat -> Type 0 := fun _ => Nat
+def monomorphicTask : (n : Nat) -> Task (constNat n) := fun n => done 0
+def callMono : Task Nat := monomorphicTask 0
+def useMono : (Nat -> Task Nat) -> Task Nat := fun k => k 0
+def higherMono : Task Nat := useMono monomorphicTask
+def lamMono : Task Nat := useMono (fun (n : Nat) => (fun (x : Task (constNat n)) => x) (done 0))
+cell FlagSnoc := fsNil | fsPush (prev : FlagSnoc) (flag : Flag)
+def mkFlagSnoc : Nat -> FlagSnoc := fun n => fold (fun s => fsPush s flagYes) fsNil n
+def deepFlagSnoc : Task FlagSnoc := done (mkFlagSnoc 300)

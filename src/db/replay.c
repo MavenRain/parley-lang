@@ -1,4 +1,4 @@
-/* Replay value-dependent premises and the scalar verifier. Do not call
+/* Replay value-dependent premises, Task budgets and the scalar verifier. Do not call
    the declaration checker on a stored dependent. */
 #include "db/internal.h"
 #include "front/lower.h"
@@ -150,6 +150,13 @@ int prove_node(Store *s, Node *n) {
                    val_is(d->type, OP_MUL_FITS) || val_is(d->type, OP_NONZERO);
     if (n->replay && !replay(s, n, d, law)) return 0;
     if (law) ++s->laws;
+    TaskBudget task;
+    if (!task_budget(m, i, &task)) return 0;
+    if (task.wall_ms) {
+      if (n->size.def != 1) return db_error(s, "DB_CORRUPT", "unexpected Task definition group");
+      if (!encode_task_budget(s, n, &task)) return 0;
+      ++s->budgets;
+    }
     IrFunc func;
     int entry = 0;
     if (!lower_definition(m, i, &func, &entry)) return 0;

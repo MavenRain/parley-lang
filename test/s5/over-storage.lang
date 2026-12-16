@@ -1,0 +1,3 @@
+def cap := limits (millis 10) (bytes 1) (bytes 65536) 4096 (millis 1)
+def x := ask (Pi "local" ReadOnly) (prompt "hi") cap
+def bad := first x x

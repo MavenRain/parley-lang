@@ -5,6 +5,7 @@
 #include "db/db.h"
 #include "front/check.h"
 #include "front/front.h"
+#include "front/task.h"
 #include "sqlite3.h"
 
 #include <string.h>
@@ -113,6 +114,9 @@ int encode_node(Store *s, Node *n);
 int conversion_bytes(Store *s, Node *n, Link *links, Blob *bytes, Blob *slots);
 int decode_node(Store *s, Node *n);
 int encode_budget(Store *s, Node *n, const IrBudget *budget, uint32_t count);
+int encode_task_budget(Store *s, Node *n, const TaskBudget *budget);
+int valid_budget_blob(Blob b);
+int verify_budget_row(Store *s, const Key *key, Blob expected);
 int replay_precheck(Store *s, Node *n);
 int prove_node(Store *s, Node *n);
 int read_graph(Store *s, const char *source, const char *text, size_t len);

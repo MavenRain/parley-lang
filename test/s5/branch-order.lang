@@ -1,0 +1,2 @@
+def order : Task (Prod Fault Fault) -> Flag := fun t =>
+  elim (fun (r : Task (Prod Fault Fault)) => Flag) flagYes flagNo t

@@ -16,7 +16,8 @@ typedef enum {
   STRING_OK, STRING_SYNTAX, STRING_UTF8, STRING_SIZE, STRING_OOM
 } StringStatus;
 
-int text_valid(const char *p, size_t n);
+int utf8_valid(const char *p, size_t n);
+int text_valid(const char *p, size_t n); /* also checks the single Text quota */
 int text_order(TextSpan a, TextSpan b);
 /* Consume one JSON string, including both quotes. With a null arena, only
    validate and measure. Allocation follows a successful measurement. */

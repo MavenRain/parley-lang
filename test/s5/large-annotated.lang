@@ -1,0 +1,1 @@
+def lifted : (A : Type 1) -> A -> Task A := fun A x => done x

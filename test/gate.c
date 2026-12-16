@@ -600,7 +600,7 @@ static void suites(void) {
     module(file);
     ++examples;
   }
-  const char *dirs[] = {"test/parse", "test/check", "test/s2", "test/s4"};
+  const char *dirs[] = {"test/parse", "test/check", "test/s2", "test/s4", "test/s5"};
   for (size_t k = 0; k < sizeof dirs / sizeof *dirs; k++) {
     unsigned char covered[MAX_FILES] = {0};
     int got, deep_covered = 0;
@@ -627,7 +627,20 @@ static void suites(void) {
       while (j < n && strcmp(names[j], name)) j++;
       must(j < n && !covered[j], "missing or duplicate fixture");
       covered[j] = 1;
-      if (!strcmp(code, "ok")) {
+      if (k == 4 && !strcmp(code, "ok")) {
+        current = file;
+        if (!OK(LANGC, "check", file) || strcmp(out, "ok\n")) failure("Task admission");
+        const char *abi = !strcmp(name, "paths.lang") ? "projected nat\n" : "";
+        if (!OK(LANGC, "abi", file) || strcmp(out, abi)) failure("unexpected Task ABI");
+        if (*abi) {
+          module(file);
+          ++focused;
+        } else {
+          if (!access(binary, F_OK)) must(!unlink(binary), binary);
+          refuse(RUN(LANGC, "build", file, "-o", binary), 1, "REFUSE_RESIDUAL", NULL);
+          if (!access(binary, F_OK)) failure("module for Task or Entry");
+        }
+      } else if (!strcmp(code, "ok")) {
         must(k == 2 || k == 3, "unexpected positive case");
         module(file);
         ++focused;
@@ -900,6 +913,88 @@ static void review(void) {
     failure("build io status");
 }
 
+static void task_vectors(void) {
+  const char *file = "test/s5/turns.lang";
+  static const struct { const char *name, *world, *want; } tests[] = {
+    {"x", "stream", "Ok Reply Fault (reply \"final\" (counts none none none none none))"},
+    {"request", "stream", "Ok Reply Fault (reply \"final\" (counts none none none none none))"},
+    {"finalOnly", "stream", "\"final\""},
+    {"one", "stream", "Err Reply Fault Over"},
+    {"x", "cap", "Err Reply Fault Over"},
+    {"x", "timeout", "Err Reply Fault TimedOut"},
+    {"race", "tie", "Err Reply Fault Denied"},
+    {"backwards", "tie", "Err Reply Fault Denied"},
+    {"leftRace", "tie", "Err Reply Fault Denied"},
+    {"rightRace", "tie", "Err Reply Fault Denied"},
+    {"reorderedRace", "tie", "Err Reply Fault Denied"},
+    {"atEnd", "tie", "Err Reply Fault Denied"},
+    {"repeated", "duplicate", "Err Reply Fault Refused"},
+    {"duplicate", "duplicate", "pair (Err Reply Fault Denied) (Err Reply Fault Refused)"},
+    {"fromReply", "retry", "Ok Reply Fault (reply \"other\" (counts (some 0) (some 7) none none none))"},
+    {"sequentialLeft", "replies", "Err Reply Fault (Broken Transport)"},
+    {"sequentialRight", "replies", "Err Reply Fault (Broken Transport)"},
+    {"pureLeft", "empty", "Limited"},
+    {"pureRight", "empty", "Limited"},
+  };
+  for (size_t i = 0; i < sizeof tests / sizeof *tests; ++i) {
+    char world[128], want[512];
+    current = tests[i].name;
+    snprintf(world, sizeof world, "test/s5/%s.world", tests[i].world);
+    snprintf(want, sizeof want, "%s\n", tests[i].want);
+    if (!OK(LANGC, "mock", file, current, world) || strcmp(out, want)) {
+      fprintf(stderr, "%s expected %s, got %.500s\n", current, tests[i].want, out);
+      failure("mock output");
+    }
+  }
+  const char *entry = "test/s5/entry.lang";
+  current = "mock input envelope";
+  if (!OK(LANGC, "mock", entry, "start", "test/s5/entry.world") ||
+      strcmp(out, "exit \"yes\" Success\n")) failure("mock entry");
+  if (!OK(LANGC, "mock", entry, "echo", "test/s5/empty.world", "🚲", "a") ||
+      strcmp(out, "exit \"🚲\" Success\n")) failure("mock input");
+  if (!OK(LANGC, "mock", entry, "emptyCostsMore", "test/s5/entry.world") ||
+      strcmp(out, "exit \"yes\" Success\n")) failure("empty input branch");
+  if (!OK(LANGC, "mock", entry, "emptyCostsMore", "test/s5/empty.world", "") ||
+      strcmp(out, "exit \"skip\" Success\n")) failure("nonempty input branch");
+  if (!OK(LANGC, "mock", entry, "each", "test/s5/two-inputs.world", "go", "go") ||
+      strcmp(out, "exit \"complete\" Success\n")) failure("bounded prompt fold");
+  if (!OK(LANGC, "mock", entry, "start", "test/s5/rejected.world") ||
+      strcmp(out, "exit \"failed\" HandledFailure\n")) failure("handled failure status");
+  refuse(RUN(LANGC, "mock", entry, "echo", "test/s5/empty.world", "\x80"), 1, "INPUT_LIMIT", "echo");
+  refuse(RUN(LANGC, "mock", entry, "start", "test/s5/empty.world", "12345"), 1, "INPUT_LIMIT", "start");
+  refuse(RUN(LANGC, "mock", entry, "echo", "test/s5/empty.world", "", "", ""), 1, "INPUT_LIMIT", "echo");
+  refuse(RUN(LANGC, "mock", file, "x", "test/s5/empty.world"), 1, "MOCK_WORLD", "x");
+  refuse(RUN(LANGC, "mock", file, "x", "test/s5/tie.world", "extra"), 1, "INPUT_LIMIT", "x");
+  refuse(RUN(LANGC, "eval", file, "x"), 1, "TASK_COHERENCE", "x");
+  refuse(RUN(LANGC, "eval", file, "sameOutcome"), 1, "TASK_COHERENCE", "sameOutcome");
+  refuse(RUN(LANGC, "eval", file, "hiddenPair"), 1, "TASK_COHERENCE", "hiddenPair");
+  static const struct { const char *file, *name; unsigned prompts, ms; } limits[] = {
+    {"turns", "emptyTurn", 0, 20002}, {"turns", "x", 1, 20021}, {"turns", "watched", 1, 20021},
+    {"turns", "wrapped", 1, 20021},
+    {"turns", "unitLeft", 1, 20021}, {"turns", "unitRight", 1, 20021},
+    {"turns", "bothUnitLeft", 1, 20021}, {"turns", "bothUnitRight", 1, 20021},
+    {"turns", "sequentialLeft", 3, 20059}, {"turns", "sequentialRight", 3, 20059},
+    {"turns", "leftRace", 3, 20059}, {"turns", "rightRace", 3, 20059},
+    {"turns", "reorderedRace", 3, 20059}, {"turns", "joined", 3, 20059},
+    {"turns", "regrouped", 3, 20059}, {"turns", "repeated", 2, 20040},
+    {"turns", "duplicate", 2, 20040}, {"turns", "reverseTwo", 2, 20040},
+    {"bounds", "opt", 2, 20049}, {"bounds", "nestedTurn", 3, 20068},
+    {"bounds", "raceEmpty", 0, 20002}, {"bounds", "isolated", 1, 20021},
+    {"entry", "emptyCostsMore", 1, 20031},
+    {"bounds", "sixtyFour", 64, 21218}, {"bounds", "viaFold", 2, 20040},
+    {"entry", "start", 1, 20031}, {"entry", "echo", 0, 20012}, {"entry", "each", 2, 20050}
+  };
+  for (size_t i = 0; i < sizeof limits / sizeof *limits; ++i) {
+    char prog[128], want[96];
+    current = limits[i].name;
+    snprintf(prog, sizeof prog, "test/s5/%s.lang", limits[i].file);
+    snprintf(want, sizeof want, "P=%u W=%ums\n", limits[i].prompts, limits[i].ms);
+    if (!OK(LANGC, "bounds", prog, current) || strcmp(out, want)) failure("static Task bounds");
+  }
+  printf("S5 CLI: %zu mock vectors, %zu bounds, 5 host refusals, 3 observer refusals\n",
+         6u + sizeof tests / sizeof *tests, sizeof limits / sizeof *limits);
+}
+
 static void style(const char *base) {
   DIR *d = opendir(base);
   struct dirent *e;
@@ -948,6 +1043,7 @@ int main(void) {
   vectors("test/s4/eval.txt", "test/s4/");
   data_boundaries();
   codec_boundaries();
+  task_vectors();
   review();
   style(".");
   current = "gate";

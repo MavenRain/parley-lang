@@ -1,0 +1,65 @@
+-- B6. These are the interval cells, at arbitrary small result types.
+def leftUnit : (A : Type 0) -> (B : Type 0) -> (a : A) -> (f : A -> Task B) ->
+  Path (Task B) (then (done a) f) (f a) :=
+  fun A B a f => thenLeft A B a f
+
+def rightUnit : (A : Type 0) -> (x : Task A) ->
+  Path (Task A) (then x done) x :=
+  fun A x => thenRight A x
+
+def sequential : (A : Type 0) -> (B : Type 0) -> (C : Type 0) ->
+  (x : Task A) -> (f : A -> Task B) -> (g : B -> Task C) ->
+  Path (Task C) (then (then x f) g) (then x (fun a => then (f a) g)) :=
+  fun A B C x f g => thenAssoc A B C x f g
+
+def parallelSwap : (A : Type 0) -> (B : Type 0) -> (x : Task A) -> (y : Task B) ->
+  Path (Task (Prod B A))
+    (map (fun p => pair (second p) (first p)) (both x y))
+    (both y x) :=
+  fun A B x y => bothSwap A B x y
+
+def parallelAssoc : (A : Type 0) -> (B : Type 0) -> (C : Type 0) ->
+  (x : Task A) -> (y : Task B) -> (z : Task C) ->
+  Path (Task (Prod A (Prod B C)))
+    (map (fun p => pair (first (first p)) (pair (second (first p)) (second p)))
+      (both (both x y) z))
+    (both x (both y z)) :=
+  fun A B C x y z => bothAssoc A B C x y z
+
+def parallelUnits : (A : Type 0) -> (x : Task A) ->
+  Path (Prod (Task A) (Task A))
+    (pair (map second (both (done unit) x)) (map first (both x (done unit))))
+    (pair x x) :=
+  fun A x => fun (i : I) => pair (bothLeft A x @ i) (bothRight A x @ i)
+
+def raceSwap : (A : Type 0) -> (x : Task A) -> (y : Task A) ->
+  Path (Task A) (first x y) (first y x) :=
+  fun A x y => firstSwap A x y
+
+def raceAssoc : (A : Type 0) -> (x : Task A) -> (y : Task A) -> (z : Task A) ->
+  Path (Task A) (first (first x y) z) (first x (first y z)) :=
+  fun A x y z => firstAssoc A x y z
+
+def raceUnderThen : (A : Type 0) -> (B : Type 0) -> (x : Task A) -> (y : Task A) ->
+  (f : A -> Task B) -> Path (Task B) (then (first x y) f) (then (first y x) f) :=
+  fun A B x y f => cong (fun (t : Task A) => then t f) (firstSwap A x y)
+
+def faces : (x : Task Reply) -> (y : Task Reply) ->
+  Path (Prod (Task Reply) (Task Reply))
+    (pair (firstSwap Reply x y @ i0) (firstSwap Reply x y @ i1))
+    (pair (first x y) (first y x)) :=
+  fun x y => refl
+
+def mapLaw : (x : Task Reply) ->
+  Path (Task Text) (map text x) (then x (fun r => done (text r))) :=
+  fun x => refl
+
+-- The unary projection must still accept a function before further arguments.
+def projected : Nat := first (pair (fun (a : Nat) => a) flagNo) 17
+
+def raceFn : Task Reply -> Task Reply -> Task Reply := first
+def partialRace : (A : Type 0) -> Task A -> Task A -> Task A := fun A x => first x
+def applied : (x : Task Reply) -> (y : Task Reply) ->
+  Path (Prod (Task Reply) (Task Reply))
+    (pair (raceFn x y) (partialRace Reply x y))
+    (pair (first x y) (first x y)) := fun x y => refl

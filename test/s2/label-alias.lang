@@ -1,2 +1,2 @@
 def Alias : Type 0 -> Type 0 := fun A => A
-cell Bad (A : Type 0) := give (val : A) | ask (k : Alias A -> Bad A)
+cell Bad (A : Type 0) := give (val : A) | request (k : Alias A -> Bad A)

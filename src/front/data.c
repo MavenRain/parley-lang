@@ -28,6 +28,14 @@ const Value *result_type(Machine *m, const Value *target) {
   return val_make(m, OP_FAMILY, (uint32_t)(f - m->families), 2, target, err, NULL);
 }
 
+const Value *turn_result_type(Machine *m) {
+  const FamilyInfo *f = domain(m, "Result", 2);
+  const Value *a = f ? data_type(m, "Reply") : NULL;
+  const Value *e = a ? data_type(m, "Fault") : NULL;
+  if (!e) return NULL;
+  return val_make(m, OP_FAMILY, (uint32_t)(f - m->families), 2, a, e, NULL);
+}
+
 const Value *data_point(Machine *m, const char *family, uint32_t tag, const Value *const *args, uint32_t n) {
   const FamilyInfo *f = domain(m, family, !strcmp(family, "Result") ? 2u : 0u);
   if (!f) return NULL;
@@ -92,6 +100,14 @@ int data_premise(Machine *m, const Core *t, const Env *env) {
   const FamilyInfo *f = &m->families[m->ctors[t->inst].family];
   if (f->origin != ORIGIN_DOMAIN) return 1;
   if (!strcmp(f->name, "Limits")) return limits(m, t, env);
+  if (!strcmp(f->name, "InputLimits")) {
+    const Value *n = eval_core(m, env, t->args[0]);
+    const Value *b = n ? eval_core(m, env, t->args[1]) : NULL;
+    if (!n || n->kind != VAL_NAT || n->nat > INPUT_COUNT_MAX || !val_is(b, OP_CTOR) ||
+        b->argc != 1 || b->args[0]->kind != VAL_NAT || b->args[0]->nat > TEXT_BYTES_MAX)
+      return diag_fail(m->diag, "INPUT_LIMIT", m->def, "expected fixed caps of at most %u arguments and %u bytes each",
+                       INPUT_COUNT_MAX, TEXT_BYTES_MAX);
+  }
   if (!strcmp(f->name, "Agent") && !model_name(eval_core(m, env, t->args[0])))
     return diag_fail(m->diag, "AGENT_MODEL", m->def, "expected a fixed model identifier of 1 to 128 bytes");
   return 1;

@@ -5,9 +5,10 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**S4 checks and evaluates workflow data offline.** It can decode a
-reply into a checked cell and store definitions and proofs in SQLite.
-Only bounded scalar entries run on Wasm. They cannot send prompts.
+**S5 runs checked tasks against local mock schedules.** It bounds prompt
+counts and virtual time, decodes replies into checked cells and stores
+definitions and proofs in SQLite. Only bounded scalar entries run on
+Wasm. The compiler and mock runner work offline.
 Run `make check` from the repository root to build with TinyCC, compare
 source evaluation, the IR interpreter and WebAssembly on Node and Deno,
 and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
@@ -25,6 +26,24 @@ The two evaluations print `42` and `none`. The host prints `42`.
 `addPrice` and `scale` return `Option Nat`. A trap fails the gate even
 if both engines agree. See [the kernel and safety rules](docs/KERNEL.md)
 for proof obligations, refusals and limits.
+
+## Run a mock race
+
+```text
+build/langc check test/s5/paths.lang
+build/langc bounds test/s5/turns.lang leftRace
+build/langc mock test/s5/turns.lang leftRace test/s5/tie.world
+build/langc mock test/s5/turns.lang watched test/s5/stream.world
+build/langc mock test/s5/entry.lang each test/s5/two-inputs.world go go
+```
+
+The race reserves `P=3 W=20059ms`. The schedule puts all three terminals
+at the same virtual instant. Occurrence 11 wins with `Err Reply Fault Denied`
+and the runner cancels the other two turns. The same outcome wins for
+`rightRace` and `reorderedRace`. The observer returns the four notices
+in reverse order and a separate final reply. The last command
+prints `exit "complete" Success`. See [Task and mock schedules](docs/TASK.md)
+for the language, how to write a world and what the bounds guarantee.
 
 ## Decode a local value
 

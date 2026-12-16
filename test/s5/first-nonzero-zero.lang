@@ -1,0 +1,1 @@
+def bad : Task (NonZero Nat) := first (done 0) (done 1)

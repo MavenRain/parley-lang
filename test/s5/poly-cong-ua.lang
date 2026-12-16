@@ -1,0 +1,2 @@
+def bad : Path (Type 0) (Task Nat) (Task Nat) :=
+  cong (fun (X : Type 0) => Task X) (ua Nat Nat (idEquiv Nat))

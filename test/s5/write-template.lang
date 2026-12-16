@@ -1,0 +1,3 @@
+def d := limits (millis 1) (bytes 2) (bytes 0) 0 (millis 1)
+def writer := ask (Codex "w" WorkspaceWrite) (prompt "do") d
+def bad : (A : Type 0) -> A -> Task (Result Reply Fault) := fun A _ => first writer writer

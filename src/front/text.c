@@ -19,14 +19,18 @@ static size_t width(const char *p, size_t n) {
   return k;
 }
 
-int text_valid(const char *p, size_t n) {
-  if (n > TEXT_BYTES_MAX || (!p && n)) return 0;
+int utf8_valid(const char *p, size_t n) {
+  if (!p && n) return 0;
   for (size_t i = 0; i < n;) {
     size_t k = width(p + i, n - i);
     if (!k) return 0;
     i += k;
   }
   return 1;
+}
+
+int text_valid(const char *p, size_t n) {
+  return n <= TEXT_BYTES_MAX && utf8_valid(p, n);
 }
 
 int text_order(TextSpan a, TextSpan b) {

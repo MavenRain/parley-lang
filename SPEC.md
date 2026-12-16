@@ -3,8 +3,9 @@
 The [design](design/DESIGN.md) gives the
 requirements. [PLAN section 1](docs/PLAN.md#1-rulings) records the
 user's 16 answers and the pinned port source. The requirements below
-describe the intended language. S4 adds [checked data](docs/DATA.md)
-alongside [checked storage](docs/STORAGE.md), the
+describe the intended language. S5 adds [Task paths and offline
+execution](docs/TASK.md) alongside [checked data](docs/DATA.md),
+[checked storage](docs/STORAGE.md), the
 [kernel and scalar target](docs/KERNEL.md) and S1 probes.
 [CAPABILITY](probe/CAPABILITY.md) separates measurements
 from documented features and open checks.
@@ -119,8 +120,8 @@ Unsupported formation gives `REFUSE_CELL`.
 
 | Former | S2 evidence | Limit |
 |---|---|---|
-| F5 to F8 | Sample carriers, structural folds, finite walks and bounded List unfold. Closed branching trees can normalize. | The target refuses runtime trees and loops without a finite proof. Task is future work under O4. |
-| F9 and F10 | Functions and dependent motives compute in the checker. Direct continuations can specialize. | The target refuses runtime closures. Task needs bounded continuations under O4. |
+| F5 to F8 | Sample carriers, structural folds, finite walks and bounded List unfold. Closed branching trees can normalize. | The target refuses runtime trees and loops without a finite proof. S5 adds Task at source level. |
+| F9 and F10 | Functions and dependent motives compute in the checker. Direct continuations can specialize. | The scalar target refuses runtime closures. The source runner requires bounded Task continuations. |
 | F11 to F13 | Sigma projections and eta, computational paths, transport, composition and Glue. | Check endpoints and overlaps before erasure. Refuse residual higher operations. |
 | F14 | Type 0 and Type 1 without cumulativity. | No higher source level. |
 | F15 | Indexed cells, labelled cocells, finite arithmetic and indexed evidence. | Check parameter uniformity and index conversion. Retain live data and safety conditions. |
@@ -132,8 +133,8 @@ each admitted scalar entry. Library terms may have no scalar ABI.
 
 - **Monad, F5.** Keep pure, map and bind on Option, `Sum E` and List.
   Use the carrier `Result A E` with cases `Ok A` and `Err E`. Map
-  and bind the success side. Add Task with `done`, derived map and
-  `then`. Task needs the new paths in section 6.
+  and bind the success side. S5 adds Task with `done`, derived map,
+  `then` and the paths in section 6.
 - **Algebra, F6 and F7.** Fold Nat, List and admitted finite cells.
   The Task eliminator must preserve paths. Use guarded steps for the
   new TurnStream and Dialog duals. Observations have finite limits.
@@ -176,10 +177,11 @@ See [B3 to B7 evidence](probe/CAPABILITY.md#consequences-for-b3-to-b7).
 ## 6. Core operations
 
 The following signatures use type parameters implicitly. `(A,B)` is a
-product. S4 implements the seven B1 to B5 data operations (`append`
-through `decode C`; see [DATA](docs/DATA.md)) in the parser, checker,
-evaluator and store; `done` through `entry` below specify the planned
-S5 to S8 task, dialog and entry interface.
+product. S4 implements the seven B1 to B5 data operations from `append`
+through `decode C` in the parser, checker, evaluator and store. See
+[DATA](docs/DATA.md). S5 implements `done` through `ask` and `entry`
+with an [offline mock](docs/TASK.md). The three dialog operations are
+planned for S8.
 
 ```text
 append    : Text -> Text -> Text
@@ -214,6 +216,11 @@ HTTP, process, clock, environment, credential or session operation is
 part of the base.
 
 ### Task and its paths
+
+Check the [nine interval constructors](docs/TASK.md#nine-interval-cells)
+with `build/langc check test/s5/paths.lang`. The S5 mock interprets
+closed Task points and entries. Source `first` also projects the first
+field of a product. The scalar target has no Task or TurnStream ABI.
 
 `done` returns a value. `then` feeds the first value to a total
 continuation. `both` starts the ready work on both sides and joins both
@@ -328,6 +335,11 @@ each issued prompt, retry and fallback, including a losing branch.
 Disallow hidden retries or extra model work outside the accounting
 contract. An SDK-internal tool iteration, token count or bill is a
 separate quantity. A prompt bound alone cannot bound charges.
+
+S5 derives [P and virtual W](docs/TASK.md#static-bounds) with
+`langc bounds FILE NAME` and checks them on every affected storage
+update. A mock tick has a defined virtual cost. A guarantee about a
+physical host still needs the remaining O7 checks below.
 
 A conservative analysis may use the following rules. W includes a
 verified local execution allowance. Charge startup and final teardown
@@ -470,12 +482,12 @@ remains. The implementation choices below still need verification.
 | ID | Issue | What closes it |
 |---|---|---|
 | O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) with computational paths, formation, erasure, refusals and an emitted-module scan. Recheck these obligations for each extension. |
-| O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Three vectors and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
+| O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Four [independent vectors](docs/STORAGE.md#independent-vectors) and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
 | O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates). The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs and bounds, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
-| O4 | Task paths with effects, tie order and resource accounting | S5 gives checked eliminators and negative examples. S6 compares both engines against the mock evaluator for all bounded orders including ties, simultaneous faults, cancellation and regrouping. Demonstrate isolation or refusal of interference. |
-| O5 | Event representation, stream scope, decode and ABI | S4 fixes checked Text, Usage, Event data, DecodeFault and the local cell codec ([DATA](docs/DATA.md)). S5 to S8 fix stream order, byte layout, split UTF-8 across adapter chunks, snapshot replacement, overflow, duplicate or late events, terminal errors and scoped consumption in a dialog. |
+| O4 | Task paths with effects, tie order and resource accounting | S5 checks nine paths, tie grids, cancellation, regrouping and write refusals in the [source runner](docs/TASK.md). S6 must compare both engines with it and S7 must prove isolation or refuse interference. |
+| O5 | Event representation, stream scope, decode and ABI | S4 fixes [checked data and codecs](docs/DATA.md). S5 handles stream order, snapshots, overflow, terminal errors and late records. S6 owns byte layout, S7 split UTF-8 and S8 scoped consumption in a dialog. |
 | O6 | SDK capabilities and confinement | S7 verifies the three package versions on both runtimes, role and mode enforcement, buffering, retry control, loss of session and cancellation. Use offline fixtures for each fault. Require verified ACP policy, a configured Pi model and fresh approval for any later live attempts. |
-| O7 | Bounds on actual hosts | S5 to S9 fix `InputLimits` and `Entry` manifest validation and prove or reject P, W, handle, storage and stack bounds. Verify normalized costs, expiry supervision, preflight and identical JSON and launcher numbers. Include hidden provider work and a stalled child as negative tests. |
+| O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 to S9 must verify host costs, expiry supervision, preflight, storage and stack reservations and identical JSON and launcher numbers. Include hidden provider work and a stalled child as negative tests. |
 | O8 | Survey gaps and minimality | S10 runs the four [mock ports](docs/CORPUS.md#ranked-s10-ports). Try grouping, deduplication, retry, incremental decoding and panels as bounded folds first. Check missing file and HTTP inputs at the entry boundary. Bring a minimal counterexample before proposing a new primitive. |
 | O9 | Adoption and funding | S10 delivers drafts for user installation. S11 awaits user-supplied prices, payee, facilitator and channels, and separate approval for listing. No S1 publication, payment setup or global rule installation. |
 
@@ -494,4 +506,5 @@ the work.
 
 **M0 complete at S4.** S1 supplies the specification, probes and corpus.
 S2 adds the kernel and bounded scalar target. S3 stores checked graphs.
-S4 adds checked workflow data. S5 adds tasks next.
+S4 adds checked workflow data. S5 begins M1 with checked tasks and an
+offline source runner. Mock Wasm and JSPI execution come next in S6.

@@ -3,6 +3,66 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S5 on AArch64 Darwin
+
+The [source runner](TASK.md) executes checked descriptions against a
+local table of turns. The Wasm comparisons still cover scalar exports
+only. The gate checks that the mixed file exports just `projected nat`.
+It refuses to build each of the four Task and Entry files with no
+scalar export and checks that no output file appeared.
+
+| Check | Observed |
+|---|---:|
+| Examples and focused scalar programs | 13 + 61 |
+| Refusal fixtures (parse, check, S2, S4, S5, runtime IR) | 9 + 19 + 71 + 49 + 71 + 2 |
+| Evaluation vectors and invalid scalar host requests | 86 / 17 |
+| Proof, layout and module controls | 116 |
+| Program modules validated and disassembled | 77 |
+| Source and IR comparisons | 2239 |
+| Wasm comparisons across Node and Deno | 4478 |
+| Mismatches and traps in accepted programs | 0 |
+| Mock CLI results and exact P and W checks | 25 / 28 |
+| Mock host refusals and forbidden output observations | 5 / 3 |
+| Schedule grid worlds and total completed mock runs in tasktool | 1296 / 9124 |
+| Assertions in tasktool | 64140 |
+| Storage commands and expected refusals | 1041 / 417 |
+| Storage assertions and failures | 30204 / 0 |
+| Initial storage refusals (S2, S4, S5) | 101 + 49 + 71 |
+| Storage round trips (S2, S4, S5) | 68 + 8 + 5 |
+
+- [paths.lang](../test/s5/paths.lang) checks the nine Task interval
+  constructors, congruence, restrictions to faces, derived map and
+  partial application, and [bidir.lang](../test/s5/bidir.lang) checks
+  bidirectional `first` and `map` on Task. The [manifest](../test/s5/expect.txt)
+  pins diagnostics for false boundaries, branch inspection, open state
+  and result types, polymorphic specialization and escape, unresolved Kan
+  terms in scrutinees, values and watch handlers, nested tasks and
+  closures, invalid continuations, missing or excessive bounds and
+  interfering writes. Each refusal also runs through storage.
+- [tasktool.c](../test/tasktool.c) computes expected race and join
+  results for every combination of six ID orders, 27 time assignments
+  and eight success or failure assignments. It checks all eight faults
+  and all five reasons. It checks empty and full streams, UTF-8 text,
+  snapshots, tool notices, overflow, a reserved terminal, late and
+  duplicate records, cancelled callbacks, capped cleanup, iterative deep
+  comparison on right- and left-recursive values, monotonic join
+  completion sequence on offset-zero continuations, pre-dispatch refusal
+  of non-concrete nested world payloads, null schedule pointers and
+  unprintable `OP_TASK_CELL` values.
+- Exact boundaries include 4096 accepted notices, 64 simultaneous
+  deadlines, 64 arguments of 65536 bytes each and W of 4294967295 ms.
+  The tests also cross each limit by one. The CLI checks equal bounds
+  across equivalent expressions. W measures the virtual mock clock.
+- [dbtool.c](../test/dbtool.c) and [dbfail.c](../test/dbfail.c)
+  check the [independent Task key](STORAGE.md#independent-vectors),
+  crafted invalid Task encodings, local self- and forward-reference
+  cycles, malformed, missing and forged budget evidence blobs,
+  unprintable `OP_TASK_CELL` signatures and exact budget bytes. They
+  exercise direct and interval proofs, handler updates, state aliases,
+  permission changes inside a fold, input checks erased from a type and
+  bounds on dependents. Successful updates are compared with fresh
+  admission. Failed updates preserve the previous graph.
+
 ## S4 on AArch64 Darwin
 
 S4 extends both `build/gate` and `make check-db` with B1 through B5

@@ -99,3 +99,45 @@ def mapResult : (A : Type 0) -> (B : Type 0) -> (E : Type 0) ->
 def bindResult : (A : Type 0) -> (B : Type 0) -> (E : Type 0) ->
   Result A E -> (A -> Result B E) -> Result B E :=
   fun A B E r f => fold f (fun e => Err B E e) r
+
+-- B6. The runner owns the stream. Ordinary typed functions choose the
+-- observer for ask and the sequencing operation for map.
+def askTask : Agent -> Prompt -> Limits -> Task (Result Reply Fault) :=
+  fun agent p l => watch agent p l unit (fun _ _ => unit) (fun _ r => r)
+def mapTask : (A : Type 0) -> (B : Type 0) -> (A -> B) -> Task A -> Task B :=
+  fun A B f x => then x (fun a => done (f a))
+
+-- Each primitive interval constructor takes its endpoints from exactly
+-- one of these checked pairs. No user arguments supply arbitrary faces.
+def thenLeftFaces : (A : Type 0) -> (B : Type 0) -> (a : A) ->
+  (f : A -> Task B) -> Prod (Task B) (Task B) :=
+  fun A B a f => pair (then (done a) f) (f a)
+def thenRightFaces : (A : Type 0) -> (x : Task A) -> Prod (Task A) (Task A) :=
+  fun A x => pair (then x done) x
+def thenAssocFaces : (A : Type 0) -> (B : Type 0) -> (C : Type 0) ->
+  (x : Task A) -> (f : A -> Task B) -> (g : B -> Task C) -> Prod (Task C) (Task C) :=
+  fun A B C x f g => pair (then (then x f) g) (then x (fun a => then (f a) g))
+def bothSwapFaces : (A : Type 0) -> (B : Type 0) -> (x : Task A) -> (y : Task B) ->
+  Prod (Task (Prod B A)) (Task (Prod B A)) :=
+  fun A B x y => pair (map (fun p => pair (second p) (first p)) (both x y)) (both y x)
+def bothAssocFaces : (A : Type 0) -> (B : Type 0) -> (C : Type 0) ->
+  (x : Task A) -> (y : Task B) -> (z : Task C) ->
+  Prod (Task (Prod A (Prod B C))) (Task (Prod A (Prod B C))) :=
+  fun A B C x y z => pair
+    (map (fun p => pair (first (first p)) (pair (second (first p)) (second p)))
+      (both (both x y) z))
+    (both x (both y z))
+def bothLeftFaces : (A : Type 0) -> (x : Task A) -> Prod (Task A) (Task A) :=
+  fun A x => pair (map second (both (done unit) x)) x
+def bothRightFaces : (A : Type 0) -> (x : Task A) -> Prod (Task A) (Task A) :=
+  fun A x => pair (map first (both x (done unit))) x
+def firstSwapFaces : (A : Type 0) -> (x : Task A) -> (y : Task A) ->
+  Prod (Task A) (Task A) := fun A x y => pair (first x y) (first y x)
+def firstAssocFaces : (A : Type 0) -> (x : Task A) -> (y : Task A) -> (z : Task A) ->
+  Prod (Task A) (Task A) := fun A x y z => pair (first (first x y) z) (first x (first y z))
+
+-- B8. The input caps are checked before the entry body is used.
+cell InputLimits := inputLimits (argCount : Nat) (argBytes : Bytes)
+cell ExitStatus := Success | HandledFailure
+cell Exit := exit (outputText : Text) (exitStatus : ExitStatus)
+cell Entry := entry (inputCaps : InputLimits) (entryBody : List Text -> Task Exit)

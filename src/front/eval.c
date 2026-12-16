@@ -1,6 +1,7 @@
 /* The evaluator, conversion, quotation and printing. See front/core.h. */
 #include "front/core.h"
 #include "front/data.h"
+#include "front/task.h"
 
 #include <string.h>
 
@@ -33,6 +34,9 @@ static const char *const OP_NAMES[] = {
   [OP_ADD_FITS_OF] = "addFits", [OP_MUL_FITS_OF] = "mulFits", [OP_NAT_MUL] = "natMul",
   [OP_TEXT] = "Text", [OP_APPEND] = "append", [OP_LENGTH] = "length",
   [OP_COMPARE] = "compare", [OP_DECODE] = "decode",
+  [OP_TASK] = "Task", [OP_DONE] = "done", [OP_THEN] = "then",
+  [OP_BOTH] = "both", [OP_RACE] = "first", [OP_WATCH] = "watch",
+  [OP_TASK_CELL] = "taskCell",
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -58,6 +62,8 @@ static const unsigned char OP_ARITY[] = {
   [OP_ADD_FITS] = 2, [OP_MUL_FITS] = 2, [OP_FITS] = 0, [OP_ADD_FITS_OF] = 2,
   [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3,
   [OP_TEXT] = 0, [OP_APPEND] = 2, [OP_LENGTH] = 1, [OP_COMPARE] = 2, [OP_DECODE] = 2,
+  [OP_TASK] = 1, [OP_DONE] = 2, [OP_THEN] = 2, [OP_BOTH] = 2,
+  [OP_RACE] = 2, [OP_WATCH] = 6, [OP_TASK_CELL] = 2,
 };
 
 int op_arity_ok(Op op, uint32_t argc) {
@@ -1693,6 +1699,8 @@ static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
 int op_instance_arity_ok(const Machine *m, Op op, uint32_t inst, uint32_t n) {
   if ((size_t)op >= sizeof OP_ARITY)
     return 0;
+  if (op == OP_TASK_CELL && inst >= TASK_CELL_COUNT)
+    return 0;
   if (op == OP_SYSTEM)
     return n % 2u == 0u;
   if (op == OP_FIN_CASE)
@@ -2158,6 +2166,9 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
     if (neutral)
       break;
     return transp_list(m, line, phi, base);
+  case OP_TASK:
+    /* No point inspection across a nonconstant line of task types. */
+    break;
   case OP_FAMILY:
     /* Indexed fibres and sibling sorts need their own field lines. Keep
        the transport neutral until those reductions are implemented. */
@@ -2219,6 +2230,12 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_LENGTH:
   case OP_COMPARE:
   case OP_DECODE:
+  case OP_DONE:
+  case OP_THEN:
+  case OP_BOTH:
+  case OP_RACE:
+  case OP_WATCH:
+  case OP_TASK_CELL:
   case OP_FIN_CASE:
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
@@ -3637,6 +3654,22 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_COMPARE:
   case OP_DECODE:
     return data_reduce(m, op, a, n);
+  case OP_TASK_CELL:
+    if (!val_is(a[0], OP_PAIR))
+      return internal(m, "missing Task cell faces");
+    if (ival_is_end(a[1], 0)) return a[0]->args[0];
+    if (ival_is_end(a[1], 1)) return a[0]->args[1];
+    return val_op(m, VAL_OP, op, inst, field, a, n);
+  case OP_TASK:
+  case OP_DONE:
+    /* Recheck a type variable when it is instantiated, even in a
+       product or path whose outermost constructor is not Task. */
+    if (!task_data(m, a[0], 1)) return NULL;
+    return val_op(m, VAL_OP, op, inst, field, a, n);
+  case OP_THEN:
+  case OP_BOTH:
+  case OP_RACE:
+  case OP_WATCH:
   case OP_TEXT:
   case OP_NAT:
   case OP_FIN:
@@ -4474,6 +4507,7 @@ typedef struct {
   size_t len;
   int full;
   int unprintable;
+  int output;
   const char *const *names;
   uint32_t name_count;
   const char *extra[PRINT_NAMES_MAX];
@@ -4553,7 +4587,7 @@ static int is_glue(const Value *v) {
 }
 
 static int is_chain(const Value *v) {
-  return v != NULL && (v->kind == VAL_OP || v->kind == VAL_STUCK) && v->argc > 0 && v->op != OP_SYSTEM && v->op != OP_FIN_CASE && !is_glue(v);
+  return v != NULL && (v->kind == VAL_OP || v->kind == VAL_STUCK) && v->argc > 0 && v->op != OP_SYSTEM && v->op != OP_FIN_CASE && v->op != OP_TASK_CELL && !is_glue(v);
 }
 
 static int print_name_taken(const Printer *p, const char *name) {
@@ -4756,6 +4790,17 @@ static void print_other(Printer *p, const Value *v, int atom) {
     p->full = 1;
     return;
   }
+  if ((v->kind == VAL_OP || v->kind == VAL_STUCK) && v->op == OP_TASK_CELL) {
+    if (p->output) {
+      diag_fail(p->m->diag, "TASK_COHERENCE", p->m->def, "use mock to observe a Task result");
+      p->full = 1;
+      return;
+    }
+    put(p, "?");
+    p->unprintable = 1;
+    p->full = 1;
+    return;
+  }
   if (v->kind == VAL_OP && v->op == OP_SYSTEM) {
     print_system(p, v, atom, 0);
     return;
@@ -4839,6 +4884,14 @@ static void print_value(Printer *p, const Value *v, int atom) {
   p->depth++;
   while (is_chain(v) && !p->full) {
     uint32_t count = v->argc - 1u;
+    /* Diagnostics may describe the syntax. An output observation,
+       including one nested inside a pair or path, cannot expose it. */
+    if (p->output && v->op >= OP_DONE && v->op <= OP_TASK_CELL) {
+      diag_fail(p->m->diag, "TASK_COHERENCE", p->m->def, "use mock to observe a Task result");
+      p->full = 1;
+      break;
+    }
+    if (v->op == OP_DONE) count = 0; /* its type argument is implicit */
     if (atom) {
       put(p, "(");
       open++;
@@ -4871,7 +4924,8 @@ static void print_value(Printer *p, const Value *v, int atom) {
   p->depth--;
 }
 
-int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap, int *unprintable) {
+static int format_value(Machine *m, const char *const *names, uint32_t name_count, const Value *v,
+                        char *buf, size_t cap, int *unprintable, int output) {
   Printer p;
   if (unprintable != NULL)
     *unprintable = 0;
@@ -4886,10 +4940,19 @@ int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, 
   p.cap = cap;
   p.names = names;
   p.name_count = name_count;
+  p.output = output;
   print_value(&p, v, 0);
   if (unprintable != NULL)
     *unprintable = p.unprintable;
   return !p.full && !m->diag->set;
+}
+
+int value_print_output(Machine *m, const Value *v, char *buf, size_t cap) {
+  return format_value(m, NULL, 0, v, buf, cap, NULL, 1);
+}
+
+int value_print_kind(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap, int *unprintable) {
+  return format_value(m, names, name_count, v, buf, cap, unprintable, 0);
 }
 
 int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap) {

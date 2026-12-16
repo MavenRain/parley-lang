@@ -7,12 +7,16 @@
 #include "db/db.h"
 #include "front/front.h"
 #include "front/lower.h"
+#include "front/mock.h"
+#include "front/task.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
 
 typedef enum {
   CMD_CHECK,
+  CMD_BOUNDS,
+  CMD_MOCK,
   CMD_EVAL,
   CMD_IR,
   CMD_ABI,
@@ -23,6 +27,7 @@ typedef struct {
   Command command;
   const char *prog_path;
   const char *entry;
+  const char *world;
   char **args;
   int arg_count;
   const char *out_path;
@@ -34,6 +39,8 @@ static const struct {
   Command command;
 } COMMANDS[] = {
   {"check", CMD_CHECK},
+  {"bounds", CMD_BOUNDS},
+  {"mock", CMD_MOCK},
   {"eval", CMD_EVAL},
   {"ir", CMD_IR},
   {"abi", CMD_ABI},
@@ -42,6 +49,8 @@ static const struct {
 
 static int usage(FILE *err) {
   fputs("usage: langc check PROG\n"
+        "       langc bounds PROG NAME\n"
+        "       langc mock PROG NAME WORLD [ARGS...]\n"
         "       langc eval PROG NAME [ARGS...]\n"
         "       langc ir PROG\n"
         "       langc abi PROG\n"
@@ -87,6 +96,17 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
     case CMD_IR:
     case CMD_ABI:
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
+    case CMD_BOUNDS:
+      if (argc != 4) return diag_fail(diag, "USAGE", NULL, "bounds needs a definition name");
+      opt->entry = argv[3];
+      return 1;
+    case CMD_MOCK:
+      if (argc < 5) return diag_fail(diag, "USAGE", NULL, "mock needs a definition name and schedule");
+      opt->entry = argv[3];
+      opt->world = argv[4];
+      opt->args = argv + 5;
+      opt->arg_count = argc - 5;
+      return 1;
     case CMD_EVAL:
       if (argc < 4) return diag_fail(diag, "USAGE", NULL, "eval needs a definition name");
       opt->entry = argv[3];
@@ -104,12 +124,41 @@ static int flush_stdout(Diag *diag) {
   return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
 }
 
+static int run_mock(const Options *opt, Machine *m, uint32_t index, const TaskBudget *b) {
+  if (!b->wall_ms) return diag_fail(m->diag, "TASK_BOUND", opt->entry, "expected a bounded Task or Entry") + 1;
+  char *world;
+  size_t len;
+  if (!read_source(m->arena, opt->world, &world, &len, m->diag)) return 2;
+  MockReport report;
+  if (!mock_run(m, index, b, world, len, opt->arg_count, opt->args, &report)) return 1;
+  size_t cap = (size_t)16u << 20;
+  char *buf = arena_alloc(m->arena, cap);
+  if (!buf || !value_print_output(m, report.result, buf, cap))
+    return diag_fail(m->diag, "TASK_BOUND", opt->entry, "mock result exceeds the output envelope") + 1;
+  if (puts(buf) == EOF) return diag_fail(m->diag, "IO", opt->entry, "cannot write mock result") + 2;
+  return flush_stdout(m->diag);
+}
+
 /* Evaluation and emission use the same admission check. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
   FILE *out;
   size_t i;
   int ok = 1;
+  int tasks = 0;
+  uint32_t index = UINT32_MAX;
+  TaskBudget selected = {0};
+  for (uint32_t d = 0; d < machine->def_count; ++d) {
+    TaskBudget b;
+    if (!task_budget(machine, d, &b)) return 1;
+    if (b.wall_ms) {
+      tasks = 1;
+      if (opt->entry && !strcmp(opt->entry, machine->defs[d].name)) {
+        selected = b;
+        index = d;
+      }
+    }
+  }
   if (!lower_program(machine, &prog)) return 1;
   for (i = 0; i < prog.func_count; i++) {
     IrBudget max;
@@ -121,6 +170,13 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   }
   machine->fuel = EVAL_FUEL_STEPS;
   switch (opt->command) {
+    case CMD_MOCK:
+      return run_mock(opt, machine, index, &selected);
+    case CMD_BOUNDS:
+      if (!selected.wall_ms)
+        return diag_fail(diag, "TASK_BOUND", opt->entry, "expected a bounded Task or Entry") + 1;
+      printf("P=%u W=%ums\n", selected.prompts, selected.wall_ms);
+      return flush_stdout(diag);
     case CMD_IR:
       ir_print(&prog, stdout);
       return flush_stdout(diag);
@@ -133,8 +189,12 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
       if (puts("ok") == EOF) return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
       return flush_stdout(diag);
     case CMD_EVAL:
+      if (selected.wall_ms)
+        return diag_fail(diag, "TASK_COHERENCE", opt->entry, "use mock to observe a Task result") + 1;
       return eval_command(machine, &prog, opt->entry, opt->args, opt->arg_count, stdout);
     case CMD_BUILD:
+      if (tasks && !prog.func_count)
+        return diag_fail(diag, "REFUSE_RESIDUAL", NULL, "Task and Entry have no scalar Wasm ABI") + 1;
       break;
   }
   out = fopen(opt->out_path, "wb");

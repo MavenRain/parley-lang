@@ -1,0 +1,3 @@
+def pairUp : (A : Type 0) -> A -> Prod (Task A) Unit :=
+  fun A x => pair (done x) unit
+def bad := pairUp (Unit -> Unit) (fun x => x)

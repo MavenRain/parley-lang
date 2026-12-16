@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
 FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/entry.c src/front/lower.c
-FRONT += src/front/text.c src/front/data.c src/front/decode.c
+FRONT += src/front/text.c src/front/data.c src/front/decode.c src/front/task.c src/front/mock.c
 TARGET = src/verify.c src/interpret.c src/wasm.c src/scan.c
 SAFETY_TOOL = test/safetytool.c src/front/base.c $(TARGET)
 DB = src/db/db.c src/db/tree.c src/db/graph.c src/db/replay.c src/db/store.c \
@@ -14,6 +14,7 @@ KERNEL = $(filter-out src/front/front.c src/front/lower.c src/front/entry.c,$(FR
 FRONT_TOOL = test/fronttool.c $(KERNEL)
 PATH_TOOL = test/pathtool.c $(KERNEL)
 GATE = test/gate.c $(KERNEL) src/front/front.c src/front/entry.c src/verify.c src/interpret.c build/domain.c
+TASK_TOOL = test/tasktool.c $(filter-out test/gate.c,$(GATE))
 HEADERS = $(wildcard src/*.h src/front/*.h src/db/*.h)
 
 NODE = /opt/homebrew/bin/node
@@ -58,6 +59,10 @@ build/gate: $(GATE) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o $@ $(GATE)
 
+build/tasktool: $(TASK_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(TASK_TOOL)
+
 # Link the SQLite object first. TinyCC on Darwin can otherwise report
 # overlapping GOT bindings for the POSIX calls shared with the driver.
 build/dbtool: test/dbtool.c build/probe/sqlite3.o $(SQLITE_H)
@@ -87,7 +92,7 @@ check-clang: build/domain.c check-clang-sqlite check-clang-db
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SAFETY_TOOL)
-	$(CC) $(CLANG_FLAGS) test/gate.c
+	$(CC) $(CLANG_FLAGS) test/gate.c test/tasktool.c
 
 build/probe/jspi.wasm: probe/jspi.wat
 	mkdir -p build/probe
@@ -128,9 +133,10 @@ probe-hash: probe/hash-speed.c
 
 probes: probe-jspi probe-sqlite
 
-check: build build/gate check-clang probes check-db
+check: build build/gate build/tasktool check-clang probes check-db
 	build/fronttool
 	build/pathtool
+	build/tasktool
 	env DENO_NO_UPDATE_CHECK=1 build/gate
 
 clean:

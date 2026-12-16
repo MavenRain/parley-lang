@@ -1,0 +1,1 @@
+def bad : Limits -> Task (Result Reply Fault) := fun l => ask (Pi "stub" ReadOnly) (prompt "test") l

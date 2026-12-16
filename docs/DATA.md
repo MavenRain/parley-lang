@@ -109,8 +109,8 @@ A target must be a closed, nonempty point cell in Type 0. The checker
 visits every arm. Fields may be Nat (unsigned decimal integer through
 18446744073709551615), Flag (boolean), Unit (null), Text (string) or
 an earlier eligible cell. Parameters, indices, dependent, recursive,
-function and path fields, simultaneous blocks, cocells, Limits and
-Agent are excluded, including through nesting. The latter two require
+function and path fields, simultaneous blocks, cocells, Limits, InputLimits and
+Agent are excluded, including through nesting. The latter three require
 separate constructor checks. The signature allows 16 cell levels,
 32 fields per constructor and 256 total constructors and fields after
 expansion. A target outside this fragment gives `REFUSE_CODEC` at check time.
@@ -152,7 +152,7 @@ All three providers share `Fault`. The arms in order are `Refused`,
 `Broken Reason`. The only Reason values are `Transport`, `MalformedReply`,
 `LostSession`, `ProcessExit` and `UnknownReason`. The
 [fault laws](../test/s4/fault.lang) give every case a distinct result.
-Provider mapping and injected task failures belong to S5 to S7.
+[S5](TASK.md) injects each fault into the source runner. S7 owns provider mapping.
 
 Use `DecodeFault` for a local data error. A host argument refusal such
 as `EVAL_ARGS` and a storage refusal such as `DB_CONVERSION` remain
@@ -172,11 +172,13 @@ on Tool. Unknown tags have a closed representation. A snapshot carries
 one complete text value. Empty text, multibyte values, missing counts,
 local decoder errors and static limits are tested now.
 
-The remaining [O5 checks](../SPEC.md) require later stages.
+The [O5 checks](../SPEC.md) span several stages.
 
-- S5 must test mock stream order, snapshot replacement, event count
-  and byte overflow, terminal faults, duplicate terminals, late events
-  and cleanup with a separate terminal slot.
+- [S5](TASK.md#scoped-observation) tests mock stream order, snapshot
+  replacement, event count and byte overflow, terminal faults, duplicate
+  terminals, late events and cleanup with a separate terminal slot.
+  The decoder excludes InputLimits along with Limits and Agent so a
+  decoded value cannot bypass constructor checks.
 - S6 must prove the memory layout and test tag, span and preflight
   checks on both Wasm hosts. S7 must assemble split UTF-8 across
   adapter chunks, reject incomplete final input and verify final text,
@@ -185,4 +187,4 @@ The remaining [O5 checks](../SPEC.md) require later stages.
   stream or session state from escaping.
 
 O7 still requires actual host bounds for prompts, time, memory, handles,
-stack and cleanup. S4 performs no live calls or host scheduling.
+stack and cleanup. S5 uses only a local schedule and virtual clock.

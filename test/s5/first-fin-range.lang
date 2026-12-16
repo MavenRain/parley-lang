@@ -1,0 +1,1 @@
+def bad : Task (Fin 3) := first (done 5) (done 1)

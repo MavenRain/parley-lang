@@ -1,0 +1,6 @@
+def cap := limits (millis 10) (bytes 1) (bytes 0) 0 (millis 0)
+def readTurn := ask (Codex "r" ReadOnly) (prompt "one") cap
+def writeTurn := ask (Codex "w" WorkspaceWrite) (prompt "two") cap
+def choose : Result Reply Fault -> Task (Result Reply Fault) :=
+  fun r => fold (fun _ => readTurn) (fun _ => writeTurn) r
+def bad := both readTurn (then readTurn choose)

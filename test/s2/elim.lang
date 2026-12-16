@@ -1,6 +1,6 @@
 cell Gate := inGate | outGate | across (i : I) [ ~i -> inGate, i -> outGate ]
 def code : Gate -> Nat := fun g => elim (fun (z : Gate) => Nat) 23 23 (fun (i : I) => 23) g
-def both : Path (Prod Nat Nat)
+def twoFaces : Path (Prod Nat Nat)
   (pair (code (across i0)) (code (across i1))) (pair 23 23) := refl
 def observed : Nat := code (across i1)
 cell Shapes := stopAt (label : Nat) | oneMore (prior : Shapes)

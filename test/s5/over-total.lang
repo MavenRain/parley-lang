@@ -1,0 +1,3 @@
+-- The turn fits alone. The full execution exceeds the wall cap by one.
+def bad := ask (Pi "mock" ReadOnly) (prompt "test")
+  (limits (millis 2147483647) (bytes 0) (bytes 0) 0 (millis 2147463645))

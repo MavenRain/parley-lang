@@ -1,0 +1,26 @@
+def agent := Antigravity "stub" ReadOnly
+def question := prompt "go"
+def d := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def a := ask agent question d
+def b := ask agent question (limits (millis 22) (bytes 64) (bytes 0) 0 (millis 4))
+def opt : Flag -> Task (Result Reply Fault) := fun flag => flagIf flag a (first a b)
+def asText : Result Reply Fault -> Task Text :=
+  fun r => fold (fun ok => done (text ok)) (fun _ => done "no") r
+def scenario := then (first a b) asText
+def raceEmpty : Task (List Text) := first (done nil) (done nil)
+def w := ask (Pi "local" WorkspaceWrite) question d
+def isolated := both (done unit) (both w (done unit))
+def twice := first a a
+def four := first twice twice
+def eight := first four four
+def sixteen := first eight eight
+def thirtyTwo := first sixteen sixteen
+def sixtyFour := first thirtyTwo thirtyTwo
+def expired := Err Reply Fault TimedOut
+def longest := ask agent question
+  (limits (millis 2147483647) (bytes 0) (bytes 0) 0 (millis 2147463644))
+def nestedTurn : Task (Result Reply Fault) :=
+  then a (fun r => fold (fun _ => first a b) (fun _ => b) r)
+def viaFold : Task (List (Result Reply Fault)) :=
+  fold (fun p rest => map (fun pr => cons (first pr) (second pr))
+      (both (ask agent p d) rest)) (done nil) [question,question]

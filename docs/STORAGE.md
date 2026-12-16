@@ -122,6 +122,42 @@ replacing the block if referenced from new source.
   to these new operations. An incompatible change to them requires
   versioning. Use an S4 reader for files containing S4 data.
 
+### S5 additions to format 1
+
+The Task operations append to the format 1 table. Every earlier
+operation, reference, domain ordinal and hash prefix keeps its meaning.
+Use the S5 reader for graphs with these operations. The same reserved
+name rules apply to new names such as `both` and `ask`.
+
+| Tag | Operation | Core arguments |
+|---|---|---|
+| `0x45` | Task | Result type |
+| `0x46` | done | Result type and value |
+| `0x47` | then | Task and continuation |
+| `0x48` | both | Two tasks |
+| `0x49` | first on tasks | Two tasks at the same type |
+| `0x4a` | watch | Agent, Prompt, Limits, seed, step and finish |
+| `0x4b` | Task interval cell | Checked pair of faces and interval |
+
+The field is zero. The instance is zero except for the interval cell,
+whose instance is 0 through 8 in [law order](TASK.md#nine-interval-cells).
+The old unary projection keeps its tag. The type argument of `done`
+lets replay check an intermediate result after specialization. The
+domain functions for `ask`, Task `map` and the nine pairs of faces
+follow the S4 declarations, as do the four B8 cells. All use existing
+reference encodings. No turn cursor, mock record or completion stamp
+enters the database.
+
+A task budget obligation begins with bytes `54 01` (tag and version).
+Shortest unsigned LEB128 values give P, W, event slots, event bytes,
+reply bytes, input count and per-input bytes in that order. One byte
+records whether a write is possible. For a single read-only turn with
+a 10 ms deadline, 3 reply bytes, one one-byte event and 1 ms cleanup
+the evidence is `540101b09c01010103000000` (P 1 and W 20016 ms).
+Scalar evidence still starts with the format byte. Budgets are checked
+evidence outside the definition key. Incompatible changes need explicit
+versioning.
+
 ### Independent vectors
 
 The tests use `shasum -a 384` results for hand-framed inputs and compare
@@ -153,6 +189,16 @@ type  01010a40000000
 key   a67d2e7eb156e5551616c75e457861b4f6be42e93cd1609c9b0d64623e4bba4aa7600a83c31e595fab3c3443ed197954
 ```
 
+The 62-byte input for `def ready := done 1` contains `Nat` twice
+in Core, first in the annotation `Task Nat` and then as a parameter to
+`done`. The budget is separate.
+
+```text
+core  0101010000000a450000010a000000000a460000020a0000000004000000000000000100
+type  01010a450000010a00000000
+key   d7200cd850b5ed00b681addafc6e4f1b7b16f7df41440cf9e59cb91d6fc179f56a09172a0431333686dba55e4c219a80
+```
+
 ## Rows and identity
 
 | Table | Meaning |
@@ -163,7 +209,7 @@ key   a67d2e7eb156e5551616c75e457861b4f6be42e93cd1609c9b0d64623e4bba4aa7600a83c3
 | `dep` | Immutable explicit and conversion edges between keys. |
 | `link` | Owner slot, occurrence number, target slot and a flag for the type stream. An index supports reverse traversal. |
 | `law` | Statement and checked proof for a path, including paths under function binders. |
-| `obligation` | Conversion roles and normalized guards, contract type or scalar resource evidence. |
+| `obligation` | Conversion roles and normalized guards, contract type, scalar or Task resource evidence. |
 | `state` | One revision, logical graph checksum and checksum over the schema, revision and graph checksum. |
 
 Two aliases may have equal keys. A caller of one must still follow
@@ -215,8 +261,15 @@ files is outside this interface.
    that evidence no longer suffices, supply the dependent declaration
    in the batch for a fresh check. A valid program may need this even
    if another derivation exists.
-4. Run the shared scalar lowering and verifier on each new or affected
-   entry. Record words, stack, steps and input counts. A changed loop
+4. On each new or affected definition, repeat the [Task analysis](TASK.md#static-bounds)
+   with the proposed operands and limits. Replay includes both watch
+   handlers, all reachable match arms, permission checks and Entry input
+   limits. Direct Task proofs use the outer interval obligation. A path
+   application can keep its symbolic faces in the same environment.
+   Nested conversions keep their guards. Store a new valid budget.
+   An unprovable bound or invalid face aborts the update. Run the shared
+   scalar lowering and verifier on each new or affected scalar entry.
+   Record words, stack, steps and input counts. A changed loop
    or memory requirement can fail even when its signature stays fixed.
    Preserve the [kernel limits](KERNEL.md#limits). The storage path
    emits no Wasm.
@@ -232,7 +285,7 @@ files is outside this interface.
 
 `add` reports checked declarations, additional dependent checks,
 rehashes of stored dependents, exact key reuses, laws, conversions and
-verified scalar budgets. Reused proofs still require valid premises.
+verified scalar and Task budgets. Reused proofs still require valid premises.
 The counter for dependent checks must be zero. An explicitly supplied
 repair is a submitted declaration. Reads reconstruct the live graph
 and an add also scans retained history for integrity. S3 makes no
