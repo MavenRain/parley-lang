@@ -1,0 +1,6 @@
+workflows.lang ok
+boundaries.lang ok
+solo.lang ok
+time.lang WASM_DEADLINE
+memory.lang WASM_RESERVE
+demand.lang REFUSE_RESIDUAL

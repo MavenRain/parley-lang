@@ -5,16 +5,33 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**S5 runs checked tasks against local mock schedules.** It bounds prompt
-counts and virtual time, decodes replies into checked cells and stores
-definitions and proofs in SQLite. Only bounded scalar entries run on
-Wasm. The compiler and mock runner work offline.
-Run `make check` from the repository root to build with TinyCC, compare
-source evaluation, the IR interpreter and WebAssembly on Node and Deno,
-and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
+**S6 compiles checked workflow entries to one offline JavaScript module with embedded Wasm and JSPI.**
+Each `NAME.mjs` contains a validated Wasm module, a checked resource manifest and a fixed launcher and mock adapter for Node and Deno.
+It bounds prompt counts, virtual time and fixed memory, decodes replies into checked cells, keeps scalar safety controls and stores checked definitions and proofs in SQLite.
+The compiler, storage and offline launcher work without network access or provider SDKs.
+Run `make check` from the repository root to build with TinyCC, compare source evaluation, the IR interpreter, scalar Wasm and workflow executables on Node and Deno, and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
+
+## Build and run one offline executable
+
+Use a fresh `.mjs` output path under `build`.
 
 ```text
 make build
+build/langc check test/s6/workflows.lang
+build/langc bounds test/s6/workflows.lang lRace
+build/langc build test/s6/workflows.lang --entry lRace -o build/lRace.mjs
+build/langc scan test/s6/workflows.lang lRace build/lRace.mjs
+node --experimental-wasm-jspi build/lRace.mjs --mock test/s5/tie.world
+env DENO_NO_UPDATE_CHECK=1 deno run --no-config --no-lock --no-remote --cached-only --no-prompt --allow-read=build/lRace.mjs,test/s5/tie.world build/lRace.mjs --mock test/s5/tie.world
+```
+
+Both engines print `P=3 W=20059ms` to stderr before any simulated prompt, write `Denied` to stdout and return 1 (`HandledFailure`).
+Running without JSPI prints `NoJspi` to stderr and exits 2 before executing any prompt.
+See [the offline executable guide](docs/WORKFLOW.md) for ABI 1, byte scanning, exit codes, resource limits and supervision.
+
+## Scalar entries and examples
+
+```text
 build/langc check examples/entries.lang
 build/langc eval examples/entries.lang addPrice 19 23
 build/langc eval examples/entries.lang addPrice 18446744073709551615 1
@@ -78,10 +95,9 @@ the previous graph in place. See [storage](docs/STORAGE.md) for rename,
 impact queries, repair, diagnostics and portable snapshots.
 
 The goal is to reject any program that can cause a runtime error. The
-planned executable uses JavaScript Promise Integration (JSPI).
-The target is one JavaScript module with embedded Wasm for Node and Deno.
-The planned providers are Antigravity ACP, Codex and Pi. The S1 probes
-do not install the adapters.
+S6 executable embeds validated Wasm and a fixed JSPI launcher for Node
+and Deno using the offline mock adapter. Real adapters for Antigravity
+ACP, Codex and Pi are planned for S7. No provider SDK is bundled in S6.
 
 ## When to use parley-lang (DRAFT)
 
@@ -102,6 +118,7 @@ do not install the adapters.
 - `formers/FORMERS.md` lists the type formers. `formers/tcc-wasm.md` gives
   their status on the host.
 - [CAPABILITY](probe/CAPABILITY.md) reports the host and SDK checks.
+- [WORKFLOW](docs/WORKFLOW.md) documents the S6 executable format, ABI 1, preflight and supervision.
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
 - [Domain](domain/README.md) describes the checked prelude and sample.
   `docs/host/` records the older upstream `tcc-wasm` kit for comparison.

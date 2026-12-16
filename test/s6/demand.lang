@@ -1,0 +1,4 @@
+def parseReply : Text -> Exit := fun s =>
+  fold (fun _ => exit "known" Success) (fun _ => exit "bad" HandledFailure) (decode Reason s)
+def run := entry (inputLimits 1 (bytes 32)) (fun xs =>
+  done (parseReply (fold (fun s _ => s) "[0]" xs)))

@@ -227,12 +227,14 @@ a generated model fault.
 
 ## What remains
 
-The scalar ABI cannot transport Task, Entry, Text or stream handles.
-A build with a bounded Task or Entry and no scalar export fails before
-opening its output. S6 must check the embedded Wasm and JSPI mock on both engines,
-including the layout, memory and stack bounds, preflight and cleanup.
-S7 owns the real adapters, verified mode enforcement, supervision,
-split UTF-8 input and provider accounting. S8 owns dialogs, session
-lifetime and MCP. S9 owns formatting and `check --json`. Actual host
-time bounds and cost guarantees remain unproved. A prompt bound alone
-cannot bound tokens or charges.
+The scalar ABI still covers only closed scalar exports. A build with a
+bounded Task or Entry and a `.wasm` output path with no scalar export
+fails before opening its output. [S6](WORKFLOW.md) compiles a checked
+`Entry` to one offline `NAME.mjs` with embedded validated Wasm, ABI 1
+layout, fixed memory, preflight, JSPI supervision and a mock adapter
+cross-checked against this source oracle on pinned Node and Deno.
+S7 owns the real adapters, verified mode enforcement, split UTF-8 input
+and provider accounting. S8 owns dialogs, session lifetime and MCP.
+S9 owns formatting and `check --json`. Physical provider deadlines and
+billing guarantees remain outside the offline model. A prompt bound
+alone cannot bound tokens or charges.

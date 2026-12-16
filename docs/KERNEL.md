@@ -1,13 +1,15 @@
 # Kernel and scalar execution
 
 The unit of admission is the full source file with its embedded domain.
-`build/langc check FILE` checks every declaration and proves each scalar
-entry safe. It derives the [S5 Task bounds](TASK.md#static-bounds)
-before running `eval`, `bounds`, `mock`, `ir`, `abi` or `build`.
+`build/langc check FILE` checks every declaration, proves each scalar
+entry safe and checks each workflow `Entry` against the S6 resource and
+demand envelope. It derives the [S5 Task bounds](TASK.md#static-bounds)
+before running `eval`, `bounds`, `mock`, `ir`, `abi`, `scan` or `build`.
 Checking a library does not make every library value an executable.
 S3 adds [storage](STORAGE.md). S4 adds [checked data](DATA.md).
 S5 adds [Task path cells and their offline interpretation](TASK.md).
-There is no prompt ABI. Only a scalar can become a Wasm export.
+S6 adds [one embedded Wasm and JSPI executable](WORKFLOW.md) for a
+checked `Entry`, keeping the scalar Wasm ABI separate and intact.
 
 ## Port record
 

@@ -1,0 +1,4 @@
+def cap := limits (millis 10) (bytes 1) (bytes 65536) 4096 (millis 0)
+def x := ask (Pi "offline" ReadOnly) (prompt "A") cap
+def run := entry (inputLimits 0 (bytes 0))
+  (fun _ => then x (fun _ => done (exit "" Success)))

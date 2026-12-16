@@ -9,6 +9,7 @@
 #include "front/lower.h"
 #include "front/mock.h"
 #include "front/task.h"
+#include "flow.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -20,6 +21,7 @@ typedef enum {
   CMD_EVAL,
   CMD_IR,
   CMD_ABI,
+  CMD_SCAN,
   CMD_BUILD
 } Command;
 
@@ -32,6 +34,7 @@ typedef struct {
   int arg_count;
   const char *out_path;
   int runtime;
+  int bytes;
 } Options;
 
 static const struct {
@@ -44,6 +47,7 @@ static const struct {
   {"eval", CMD_EVAL},
   {"ir", CMD_IR},
   {"abi", CMD_ABI},
+  {"scan", CMD_SCAN},
   {"build", CMD_BUILD},
 };
 
@@ -54,6 +58,8 @@ static int usage(FILE *err) {
         "       langc eval PROG NAME [ARGS...]\n"
         "       langc ir PROG\n"
         "       langc abi PROG\n"
+        "       langc build PROG [--entry NAME] -o NAME.mjs\n"
+        "       langc scan PROG NAME NAME.mjs [--bytes]\n"
         "       langc build PROG -o OUT [--runtime]\n"
         "       langc [--db PATH] add FILE | rename OLD NEW\n"
         "       langc [--db PATH] type NAME | find SIGNATURE\n"
@@ -75,9 +81,14 @@ static int find_command(const char *word, Command *out) {
 
 static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) {
   for (int i = 3; i < argc; i++) {
+    if (!strcmp(argv[i], "--entry") && i+1 < argc && !opt->entry) {
+      opt->entry = argv[++i];
+      continue;
+    }
     int is_out = strcmp(argv[i], "-o") == 0 && i + 1 < argc;
     int is_runtime = strcmp(argv[i], "--runtime") == 0;
     if (!is_out && !is_runtime) return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
+    if (is_out && opt->out_path) return diag_fail(diag, "USAGE", NULL, "duplicate output path");
     opt->out_path = is_out ? argv[i + 1] : opt->out_path;
     opt->runtime |= is_runtime;
     i += is_out;
@@ -113,6 +124,13 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       opt->args = argv + 4;
       opt->arg_count = argc - 4;
       return 1;
+    case CMD_SCAN:
+      if (argc != 5 && (argc != 6 || strcmp(argv[5], "--bytes")))
+        return diag_fail(diag, "USAGE", NULL, "scan needs an entry and an executable");
+      opt->entry = argv[3];
+      opt->out_path = argv[4];
+      opt->bytes = argc == 6;
+      return 1;
     case CMD_BUILD:
       return parse_build_options(argc, argv, opt, diag);
   }
@@ -139,6 +157,22 @@ static int run_mock(const Options *opt, Machine *m, uint32_t index, const TaskBu
   return flush_stdout(m->diag);
 }
 
+static int mjs_path(const char *path) {
+  size_t n = strlen(path);
+  return n > 4 && !strcmp(path + n - 4, ".mjs");
+}
+
+static int executable(const Options *opt, Machine *m, uint32_t index, const TaskBudget *b) {
+  if (opt->runtime || !mjs_path(opt->out_path) || index >= m->def_count ||
+      !task_entry(m, m->defs[index].type))
+    return diag_fail(m->diag, "WASM_ENTRY", opt->entry, "select one Entry and a .mjs output") + 1;
+  Flow *f = NULL;
+  if (!flow_compile(m, index, b, &f)) return 1;
+  int status = flow_file(m, f, opt->out_path, opt->command == CMD_SCAN, opt->bytes);
+  flow_free(f);
+  return status || opt->command != CMD_SCAN ? status : flush_stdout(m->diag);
+}
+
 /* Evaluation and emission use the same admission check. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
@@ -146,13 +180,23 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   size_t i;
   int ok = 1;
   int tasks = 0;
+  unsigned entries = 0;
   uint32_t index = UINT32_MAX;
   TaskBudget selected = {0};
   for (uint32_t d = 0; d < machine->def_count; ++d) {
     TaskBudget b;
     if (!task_budget(machine, d, &b)) return 1;
     if (b.wall_ms) {
+      if (task_entry(machine, machine->defs[d].type) &&
+          !flow_compile(machine, d, &b, NULL)) return 1;
       tasks = 1;
+      if (task_entry(machine, machine->defs[d].type)) {
+        ++entries;
+        if (opt->command == CMD_BUILD && !opt->entry) {
+          selected = b;
+          index = d;
+        }
+      }
       if (opt->entry && !strcmp(opt->entry, machine->defs[d].name)) {
         selected = b;
         index = d;
@@ -192,7 +236,13 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
       if (selected.wall_ms)
         return diag_fail(diag, "TASK_COHERENCE", opt->entry, "use mock to observe a Task result") + 1;
       return eval_command(machine, &prog, opt->entry, opt->args, opt->arg_count, stdout);
+    case CMD_SCAN:
+      return executable(opt, machine, index, &selected);
     case CMD_BUILD:
+      if (opt->entry || mjs_path(opt->out_path)) {
+        if (!opt->entry && entries != 1) index = UINT32_MAX;
+        return executable(opt, machine, index, &selected);
+      }
       if (tasks && !prog.func_count)
         return diag_fail(diag, "REFUSE_RESIDUAL", NULL, "Task and Entry have no scalar Wasm ABI") + 1;
       break;

@@ -1,0 +1,40 @@
+def bot := Antigravity "offline" ReadOnly
+def a := prompt "A"
+def short := limits (millis 9) (bytes 16) (bytes 1) 0 (millis 3)
+def x := ask bot a short
+def twice := first x x
+def four := first twice twice
+def eight := first four four
+def sixteen := first eight eight
+def thirtyTwo := first sixteen sixteen
+def sixtyFour := first thirtyTwo thirtyTwo
+def zero := inputLimits 0 (bytes 0)
+def deny := Err Reply Fault Denied
+def final := Ok Reply Fault (reply "ok" (counts none none none none none))
+def success := exit "ok" Success
+def failure := exit "failed" HandledFailure
+def report : Result Reply Fault -> Exit := fun r =>
+  fold (fun ok => exit (text ok) Success) (fun _ => failure) r
+def full := entry zero (fun _ => map report sixtyFour)
+def writer := Pi "offline" WorkspaceWrite
+def writes := entry zero (fun _ => map report (ask writer a short))
+def literal := entry zero (fun _ => done (exit "hi\u0000水\n🚲" Success))
+def partial : List Text -> Text := fun xs => fold (fun s _ => s) "" xs
+def echo := entry (inputLimits 64 (bytes 65536)) (fun xs => done (exit (partial xs) Success))
+def query := entry (inputLimits 1 (bytes 4)) (fun xs =>
+  then (ask bot (prompt (partial xs)) short) (fun r =>
+    fold (fun v => done (exit (text v) Success)) (fun _ => map report x) r))
+def reader := entry (inputLimits 1 (bytes 4)) (fun xs =>
+  done (exit (fold "lt" "eq" "gt" (compare (partial xs) "水")) Success))
+def never : Text -> Exit := fun s =>
+  fold (fun _ => failure) (fun _ => failure) (decode Reason s)
+def lazy := entry (inputLimits 1 (bytes 4)) (fun xs =>
+  done (exit (first (pair "safe" (never (partial xs)))) Success))
+def limit := entry zero (fun _ => map report (ask bot a
+  (limits (millis 2147463643) (bytes 16) (bytes 0) 0 (millis 0))))
+def echoLaw : (s : Text) -> (xs : List Text) -> Path (Prod Text Exit)
+  (pair (partial (cons s xs)) (report final))
+  (pair s success) := fun s xs => refl
+def compareLaw : Path (Prod Ordering (Prod Ordering Ordering))
+  (pair (compare "" "水") (pair (compare "水" "水") (compare "🚲" "水")))
+  (pair Less (pair Equal Greater)) := refl

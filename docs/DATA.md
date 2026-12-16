@@ -179,12 +179,14 @@ The [O5 checks](../SPEC.md) span several stages.
   terminals, late events and cleanup with a separate terminal slot.
   The decoder excludes InputLimits along with Limits and Agent so a
   decoded value cannot bypass constructor checks.
-- S6 must prove the memory layout and test tag, span and preflight
-  checks on both Wasm hosts. S7 must assemble split UTF-8 across
-  adapter chunks, reject incomplete final input and verify final text,
-  usage, confidentiality and fault mapping.
+- [S6](WORKFLOW.md#abi-1) defines and tests ABI 1 memory layout, tags,
+  offsets, ranges, UTF-8, missing vs measured-zero usage, overflow,
+  late records and preflight checks on both Wasm hosts. S7 must
+  assemble split UTF-8 across adapter chunks, reject incomplete final
+  input and verify final text, usage, confidentiality and fault mapping.
 - S8 must demonstrate one-pass consumption in a dialog and prevent
   stream or session state from escaping.
 
-O7 still requires actual host bounds for prompts, time, memory, handles,
-stack and cleanup. S5 uses only a local schedule and virtual clock.
+O7 bounds the offline mock envelope in [WORKFLOW](WORKFLOW.md#resource-limits-and-o7)
+and checks expiry supervision on Node and Deno. S7 to S9 still require
+real adapter bounds and matching `check --json` output.

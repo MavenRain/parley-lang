@@ -1,8 +1,9 @@
-/* Independent reader for the S2 Wasm subset. Consume exactly the allowed
+/* Independent reader for the two Wasm subsets. Consume exactly the allowed
    sections and instructions for a verified program, including all label
    depths, scratch locals, guard operands, memargs and lengths. No other
    opcode is accepted. A byte inside an immediate is never an opcode. */
 #include "target.h"
+#include "flow.h"
 
 #include <string.h>
 
@@ -64,7 +65,7 @@ static int section(Reader *r, unsigned id, Reader *sub) {
 }
 
 /* A constant must use the signed encoding of exactly this bit pattern.
-   All i32 constants in our subset are small nonnegative table sizes. */
+   The workflow reader passes sign-extended i32 constants. */
 static int constant(Reader *r, unsigned op, uint64_t expected) {
   uint64_t n = 0;
   unsigned last = 0;
@@ -267,4 +268,104 @@ int target_scan(const IrProgram *prog, const unsigned char *bytes, size_t n, FIL
   if (module(&r, prog)) return 1;
   if (err) fputs("langc: WASM_SCAN: module differs from verified IR\n", err);
   return 0;
+}
+
+/* Workflow ABI 1. This grammar checks the actual bytes, with no access
+   to the emitter. Each alternative consumes exactly one verified step. */
+static int value32(Reader *r, uint32_t word) {
+  uint64_t signed_word = word < 2147483648u ? word : UINT64_MAX - (UINT32_MAX - word);
+  return constant(r, 0x41, signed_word);
+}
+
+static int refusal(Reader *r) {
+  return BYTES(r, 4, 64, 0x41, 0x7e, 0x0f, 11);
+}
+
+static int guarded(Reader *r, uint32_t bytes, uint32_t reg, uint32_t off, uint32_t width) {
+  return off <= bytes && width <= bytes - off && get(r, reg) &&
+         value32(r, bytes - off - width) && take(r, 0x4b) && refusal(r);
+}
+
+static int workflow_step(Reader *r, const FlowIns *i, uint32_t bytes) {
+  uint32_t a = i->a, b = i->b, dest = i->dst;
+  switch (i->op) {
+  case F_CONST: return value32(r, a) && set(r, dest);
+  case F_MOVE: return get(r, a) && set(r, dest);
+  case F_ADD:
+    return get(r, a) && BYTES(r, 0x41, 0x7f) && get(r, b) && BYTES(r, 0x6b, 0x4b) &&
+           refusal(r) && get(r, a) && get(r, b) && take(r, 0x6a) && set(r, dest);
+  case F_SUB:
+    return get(r, a) && get(r, b) && take(r, 0x49) && refusal(r) &&
+           get(r, a) && get(r, b) && take(r, 0x6b) && set(r, dest);
+  case F_EQ: return get(r, a) && get(r, b) && take(r, 0x46) && set(r, dest);
+  case F_NE: return get(r, a) && get(r, b) && take(r, 0x47) && set(r, dest);
+  case F_GT: return get(r, a) && get(r, b) && take(r, 0x4b) && set(r, dest);
+  case F_LT: return get(r, a) && get(r, b) && take(r, 0x49) && set(r, dest);
+  case F_AND: return get(r, a) && get(r, b) && take(r, 0x71) && set(r, dest);
+  case F_OR: return get(r, a) && get(r, b) && take(r, 0x72) && set(r, dest);
+  case F_SHR: return get(r, a) && get(r, b) && take(r, 0x76) && set(r, dest);
+  case F_LOAD:
+    return guarded(r, bytes, a, b, 4) && get(r, a) &&
+           BYTES(r, 0x28, 2) && count(r, b) && set(r, dest);
+  case F_BYTE:
+    return guarded(r, bytes, a, 0, 1) && get(r, a) && BYTES(r, 0x2d, 0, 0) && set(r, dest);
+  case F_STORE:
+    return guarded(r, bytes, a, b, 4) && get(r, a) && get(r, i->c) &&
+           BYTES(r, 0x36, 2) && count(r, b);
+  case F_NAT_EQ: case F_NAT_LE:
+    return guarded(r, bytes, a, 0, 8) && guarded(r, bytes, b, 0, 8) &&
+           get(r, a) && BYTES(r, 0x29, 3, 0) && get(r, b) && BYTES(r, 0x29, 3, 0) &&
+           take(r, i->op == F_NAT_EQ ? 0x51 : 0x58) && set(r, dest);
+  case F_IF: return get(r, a) && BYTES(r, 4, 64);
+  case F_ELSE: return take(r, 5);
+  case F_END: return take(r, 11);
+  case F_LOOP:
+    return value32(r, a) && set(r, dest) && BYTES(r, 3, 64) &&
+           get(r, dest) && take(r, 0x45) && refusal(r) &&
+           get(r, dest) && BYTES(r, 0x41, 1, 0x6b) && set(r, dest);
+  case F_REPEAT: return get(r, a) && BYTES(r, 0x0d, 0, 11);
+  case F_RETURN: return get(r, a) && take(r, 0x0f);
+  case F_CALL_START:
+    return value32(r, a) && BYTES(r, 0x41, 28) && get(r, b) && BYTES(r, 0x10, 0) && set(r, dest);
+  case F_CALL_WAIT: return BYTES(r, 0x10, 1) && set(r, dest);
+  case F_CALL_READ:
+    return get(r, a) && get(r, b) && get(r, i->c) && BYTES(r, 0x10, 2) && set(r, dest);
+  case F_CALL_CANCEL: return get(r, a) && BYTES(r, 0x10, 3) && set(r, dest);
+  }
+  return 0;
+}
+
+static int named(Reader *r, const char *name) {
+  return count(r, strlen(name)) && text(r, name);
+}
+
+static int host(Reader *r, const char *name, unsigned type) {
+  return named(r, "parley") && named(r, name) && index_op(r, 0, type);
+}
+
+int target_flow_scan(const Flow *f, const unsigned char *bytes, size_t n) {
+  if (!bytes || !n || n > IR_MAX_MODULE || !flow_verified(f)) return 0;
+  Reader file = {bytes, bytes+n}, s, run;
+  if (!BYTES(&file, 0, 97, 115, 109, 1, 0, 0, 0) ||
+      !section(&file, 0, &s) || !named(&s, "parley.workflow") ||
+      !text(&s, f->manifest) || s.p != s.end ||
+      !section(&file, 1, &s) ||
+      !BYTES(&s, 3, 96, 3, 127, 127, 127, 1, 127, 96, 0, 1, 127, 96, 1, 127, 1, 127) ||
+      s.p != s.end || !section(&file, 2, &s) || !count(&s, 4) ||
+      !host(&s, "start", 0) || !host(&s, "wait", 1) ||
+      !host(&s, "read", 0) || !host(&s, "cancel", 2) || s.p != s.end ||
+      !section(&file, 3, &s) || !BYTES(&s, 1, 1) || s.p != s.end ||
+      !section(&file, 5, &s) || !BYTES(&s, 1, 1) ||
+      !count(&s, f->pages) || !count(&s, f->pages) || s.p != s.end ||
+      !section(&file, 7, &s) || !count(&s, 2) || !named(&s, "memory") ||
+      !BYTES(&s, 2, 0) || !named(&s, "run") || !BYTES(&s, 0, 4) || s.p != s.end ||
+      !section(&file, 10, &s) || !count(&s, 1) || !sized(&s, &run) || s.p != s.end ||
+      !count(&run, 1) || !count(&run, f->locals) || !take(&run, 127)) return 0;
+  for (uint32_t j = 0; j < f->count; ++j)
+    if (!workflow_step(&run, &f->code[j], f->pages * 65536u)) return 0;
+  return BYTES(&run, 0x41, 0x7e, 11) && run.p == run.end &&
+         section(&file, 11, &s) && file.p == file.end &&
+         BYTES(&s, 1, 0) && value32(&s, FLOW_BASE) && take(&s, 11) &&
+         count(&s, f->size - FLOW_BASE) && span(&s, f->data + FLOW_BASE, f->size - FLOW_BASE) &&
+         s.p == s.end;
 }

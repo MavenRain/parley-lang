@@ -1,0 +1,5 @@
+def bot := Pi "offline" ReadOnly
+def a := prompt "A"
+def d := limits (millis 2147463644) (bytes 0) (bytes 0) 0 (millis 0)
+def run := entry (inputLimits 0 (bytes 0))
+  (fun _ => then (ask bot a d) (fun _ => done (exit "late" Success)))

@@ -1223,6 +1223,54 @@ static void data_programs(unsigned slice, unsigned positive, unsigned negative) 
   require(!fflush(stdout), "flush counts before fork");
 }
 
+/* The source budgets below fit S5. The executable must also fit the
+   supervisor, the fixed memory image and the proved demand fragment. */
+static void workflow_replay(void) {
+  fresh();
+  current = "S6 Entry resources on a changed dependency";
+  const char *stem =
+    "def d := limits (millis t) (bytes 16) (bytes 65536) n (millis 1)\n"
+    "def x := ask (Pi \"offline\" ReadOnly) (prompt \"A\") d\n"
+    "def u : Task (Result Reply Fault) := then x done\n"
+    "def law : Path (Task (Result Reply Fault)) u x := thenRight (Result Reply Fault) x\n"
+    "def main := entry (inputLimits 0 (bytes 0)) "
+    "(fun _ => then u (fun _ => done (exit \"ok\" Success)))\n";
+  char buf[1024];
+  snprintf(buf, sizeof buf, "def n := 1\ndef t := 10\n%s", stem);
+  batch(buf, NULL);
+  batch("def n := 2\ndef t := 100\n", NULL);
+  contains(result, "\"dependent_checks\":0");
+  contains(result, "\"laws\":1");
+  snprintf(buf, sizeof buf, "def n := 2\ndef t := 100\n%s", stem);
+  rebuilt(buf);
+  save();
+  batch("def n := 4096\n", "WASM_RESERVE");
+  contains(fault, "\"main\"");
+  compare(db, copy);
+  batch("def t := 2147483647\n", "WASM_DEADLINE");
+  contains(fault, "\"main\"");
+  compare(db, copy);
+  batch("def u := first x x\n", "PATH_END");
+  compare(db, copy);
+  fresh();
+  current = "S6 demand after changing a pure dependency";
+  batch("def selectText : Text -> Exit := fun s => exit s Success\n"
+        "def main := entry (inputLimits 1 (bytes 32)) "
+        "(fun xs => done (selectText (fold (fun s _ => s) \"\" xs)))\n", NULL);
+  save();
+  batch("def selectText : Text -> Exit := fun s => fold (fun _ => exit \"ok\" Success) "
+        "(fun _ => exit \"bad\" HandledFailure) (decode Reason s)\n", "REFUSE_RESIDUAL");
+  contains(fault, "\"main\"");
+  compare(db, copy);
+  fresh();
+  const char *codes[] = {"WASM_RESERVE", "WASM_DEADLINE", "WASM_ENTRY", "WASM_SCAN"};
+  for (size_t i = 0; i < sizeof codes / sizeof *codes; ++i) {
+    query("why", codes[i]);
+    absent(result, "Correct the reported constraint");
+    absent(result, "\"hint\":\"\"");
+  }
+}
+
 static void task_replay(void) {
   current = "Task wire format";
   batch("def ready := done 1\n", NULL);
@@ -1690,6 +1738,8 @@ int main(void) {
   erased_data();
   data_programs(5, 5, 71);
   task_replay();
+  data_programs(6, 3, 3);
+  workflow_replay();
   require(!unlink(out) && !unlink(err) && !unlink(copy), "remove test files");
   require(!rmdir(dir), "no sidecars left");
   printf("storage: %d commands, %d expected refusals, %d assertions, 0 failures\n",

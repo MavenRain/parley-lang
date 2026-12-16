@@ -1,0 +1,3 @@
+def stop := exit "single" Success
+def main := entry (inputLimits 0 (bytes 0)) (fun _ => done stop)
+def mainPoint : Path (Task Exit) (entryBody main nil) (done stop) := refl

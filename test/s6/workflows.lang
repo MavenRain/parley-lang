@@ -1,0 +1,166 @@
+-- Logical occurrences come from the S5 worlds, never from branch position.
+def bot := Codex "mock" ReadOnly
+def a := prompt "A"
+def b := prompt "B"
+def c := prompt "C"
+def lim := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def R := Result Reply Fault
+def x := ask bot a lim
+def y := ask bot b lim
+def z := ask bot c lim
+def emptyUsage := counts none none none none none
+def okA := Ok Reply Fault (reply "final" emptyUsage)
+def okB := Ok Reply Fault (reply "other" (counts (some 0) (some 7) none none none))
+def exact := Ok Reply Fault (reply "123456789012" emptyUsage)
+def large := Ok Reply Fault (reply "1234567890123" emptyUsage)
+def refused := Err Reply Fault Refused
+def timed := Err Reply Fault TimedOut
+def over := Err Reply Fault Over
+def limited := Err Reply Fault Limited
+def denied := Err Reply Fault Denied
+def unavailable := Err Reply Fault Unavailable
+def cancelled := Err Reply Fault Cancelled
+def broken := Err Reply Fault (Broken Transport)
+def malformed := Err Reply Fault (Broken MalformedReply)
+def lost := Err Reply Fault (Broken LostSession)
+def process := Err Reply Fault (Broken ProcessExit)
+def unknown := Err Reply Fault (Broken UnknownReason)
+def d1 := Delta "é"
+def replaced := Snapshot "x"
+def d2 := Delta "水"
+def tool := Tool (pair WriteTool Failed)
+def wide := Snapshot "12345"
+def exactEvent := Delta "🚲"
+def emptyDelta := Delta ""
+
+def reasonText : Reason -> Text := fun r =>
+  fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" r
+def failureText : Fault -> Text := fun f =>
+  fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" reasonText f
+def report : R -> Exit := fun r =>
+  fold (fun v => exit (text v) Success)
+       (fun f => exit (failureText f) HandledFailure) r
+def follow : R -> Task R := fun r => fold (fun _ => y) (fun _ => z) r
+def unitL := then (done okA) follow
+def unitR : Task R := then x done
+def seqL := then (then x follow) follow
+def seqR : Task R := then x (fun v => then (follow v) follow)
+def productsL : Task R := map second (both (done unit) x)
+def productsR : Task R := map first (both x (done unit))
+def swap : Prod R R -> Prod R R := fun p => pair (second p) (first p)
+def exchange := map swap (both x y)
+def swapped := both y x
+def triple := Prod R (Prod R R)
+def assoc : Prod (Prod R R) R -> triple :=
+  fun p => pair (first (first p)) (pair (second (first p)) (second p))
+def regrouped := map assoc (both (both x y) z)
+def joined := both x (both y z)
+def race := first x y
+def reverseRace := first y x
+def leftRace := first race z
+def rightRace := first x (first y z)
+def reorder := first (first z x) y
+def duplicate := both x x
+def reversedDuplicate := map swap duplicate
+
+-- The three unit observations of x share the same input and result type.
+def unitLPath : Path (Task R) unitL (follow okA) := thenLeft R R okA follow
+def units : Path (Prod (Task R) (Prod (Task R) (Task R)))
+  (pair unitR (pair productsL productsR)) (pair x (pair x x)) :=
+  fun (i : I) => pair (thenRight R x @ i) (pair (bothLeft R x @ i) (bothRight R x @ i))
+def seqPath : Path (Task R) seqL seqR := thenAssoc R R R x follow follow
+def exchangePath : Path (Task (Prod R R)) exchange swapped := bothSwap R R x y
+def triplePath : Path (Task triple) regrouped joined := bothAssoc R R R x y z
+def swapRace : Path (Task R) race reverseRace := firstSwap R x y
+def regroupRace : Path (Task R) leftRace rightRace := firstAssoc R x y z
+def repeatPath : Path (Task (Prod R R)) reversedDuplicate duplicate := bothSwap R R x x
+def liftRace : Path (Task Exit) (map report leftRace) (map report rightRace) :=
+  cong (fun (t : Task R) => map report t) regroupRace
+
+-- All projections are observed. The selector is the length of the argument list.
+def choice2 : Prod R R -> List Text -> R := fun p xs =>
+  fold (fun _ _ => second p) (first p) xs
+def choice3 : triple -> List Text -> R := fun p xs =>
+  first (fold (fun _ v => pair (second v) (second (second p)))
+         (pair (first p) (first (second p))) xs)
+def zero := inputLimits 0 (bytes 0)
+def lPair := entry (inputLimits 1 (bytes 0))
+  (fun xs => map (fun p => report (choice2 p xs)) exchange)
+def rPair := entry (inputLimits 1 (bytes 0))
+  (fun xs => map (fun p => report (choice2 p xs)) swapped)
+def lTriple := entry (inputLimits 2 (bytes 0))
+  (fun xs => map (fun p => report (choice3 p xs)) regrouped)
+def rTriple := entry (inputLimits 2 (bytes 0))
+  (fun xs => map (fun p => report (choice3 p xs)) joined)
+def lDup := entry (inputLimits 1 (bytes 0))
+  (fun xs => map (fun p => report (choice2 p xs)) reversedDuplicate)
+def rDup := entry (inputLimits 1 (bytes 0))
+  (fun xs => map (fun p => report (choice2 p xs)) duplicate)
+def lRace := entry zero (fun _ => map report leftRace)
+def rRace := entry zero (fun _ => map report rightRace)
+def otherRace := entry zero (fun _ => map report reorder)
+def lSwap := entry zero (fun _ => map report race)
+def rSwap := entry zero (fun _ => map report reverseRace)
+def lSeq := entry zero (fun _ => map report seqL)
+def rSeq := entry zero (fun _ => map report seqR)
+def leftUnit := entry zero (fun _ => map report unitL)
+def applied := entry zero (fun _ => map report (follow okA))
+def rightUnit := entry zero (fun _ => map report unitR)
+def bothL := entry zero (fun _ => map report productsL)
+def bothR := entry zero (fun _ => map report productsR)
+def single := entry zero (fun _ => map report x)
+def same := entry zero (fun _ => map report (first x x))
+def quick := entry zero (fun _ => map report (first (done denied) (then x follow)))
+def pureRace := entry zero (fun _ => map report (first (done refused) (done denied)))
+def pureSwap := entry zero (fun _ => map report (first (done denied) (done refused)))
+def pureLeft := first (first (done refused) (done denied)) (done broken)
+def pureRight := first (done refused) (first (done denied) (done broken))
+def pureAssocPath : Path (Task R) pureLeft pureRight :=
+  firstAssoc R (done refused) (done denied) (done broken)
+def pureAssocL := entry zero (fun _ => map report pureLeft)
+def pureAssocR := entry zero (fun _ => map report pureRight)
+def chain := then x (fun _ => y)
+def late := both chain z
+def zeroOffset := entry zero (fun _ => map (fun p => report (first p)) late)
+def valueQ := prompt "final"
+def next := entry zero (fun _ =>
+  then x (fun r => map report (ask bot (prompt (outputText (report r))) lim)))
+def seen := entry zero (fun _ => map report (first (then x follow) y))
+def expiry := entry zero (fun _ => map report (ask bot a
+  (limits (millis 10) (bytes 12) (bytes 0) 0 (millis 0))))
+def full := entry zero (fun _ => map report (ask bot a
+  (limits (millis 10) (bytes 12) (bytes 4) 4096 (millis 1))))
+
+def streamStep : Text -> Event -> Text := fun old ev =>
+  fold (fun s => s) (fun s => s)
+    (fun t => fold "read" (fold old old old "write failed" old (second t))
+                   "run" "other" (first t)) ev
+def streamEnd : Text -> R -> Exit := fun s r =>
+  fold (fun _ => exit s Success) (fun f => exit (failureText f) HandledFailure) r
+def observed := watch bot a lim "empty" streamStep streamEnd
+def stream := entry zero (fun _ => observed)
+def scoped := entry zero (fun _ =>
+  map first (both observed (watch bot b lim "B" streamStep streamEnd)))
+def streamLaw : (s : Text) -> (e : Event) -> Path (Prod Exit Exit)
+  (pair (streamEnd (streamStep s e) okA) (streamEnd (streamStep s e) denied))
+  (pair (exit (streamStep s e) Success) (exit "Denied" HandledFailure)) := fun s e => refl
+def someUsage := counts (some 0) (some 18446744073709551615) none (some 1) (some 2)
+def measured := Ok Reply Fault (reply "é\u0000🚲" someUsage)
+def countText : Option Nat -> Text := fun k =>
+  option "missing" (fun n => flagIf (natEq n 0) "zero"
+       (flagIf (natEq n 18446744073709551615) "max" "present")) k
+def cellObs : Usage -> List Text -> Text := fun u xs =>
+  countText (first (fold (fun _ v => pair (second v) (cachedRead u))
+                   (pair (inputCount u) (outputCount u)) xs))
+def countLaw : Path (Prod Usage (Prod Text (Prod Text Text)))
+  (pair someUsage (pair (cellObs someUsage nil)
+    (pair (cellObs someUsage [""]) (cellObs someUsage ["", ""]))))
+  (pair (counts (some 0) (some 18446744073709551615) none (some 1) (some 2))
+    (pair "zero" (pair "max" "missing"))) := refl
+def countsEntry := entry (inputLimits 2 (bytes 0))
+  (fun xs => map (fun r => fold (fun v => exit (cellObs (usage v) xs) Success)
+                     (fun f => exit (failureText f) HandledFailure) r) x)
+def otherCounts := entry zero (fun _ =>
+  map (fun r => fold (fun v => exit (countText (cacheWrite (usage v)))
+    (option HandledFailure (fun k => flagIf (natEq k 2) Success HandledFailure)
+      (reasoningCount (usage v)))) (fun f => exit (failureText f) HandledFailure) r) x)

@@ -6,15 +6,18 @@ CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
 FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/entry.c src/front/lower.c
 FRONT += src/front/text.c src/front/data.c src/front/decode.c src/front/task.c src/front/mock.c
 TARGET = src/verify.c src/interpret.c src/wasm.c src/scan.c
-SAFETY_TOOL = test/safetytool.c src/front/base.c $(TARGET)
+SAFETY_TOOL = test/safetytool.c src/front/base.c $(TARGET) src/flow_verify.c
 DB = src/db/db.c src/db/tree.c src/db/graph.c src/db/replay.c src/db/store.c \
      src/db/query.c src/db/export.c src/db/driver.c src/db/integrity.c src/db/help.c
-SRC = src/main.c $(FRONT) $(TARGET) $(DB)
+FLOW = src/flow.c src/flow_verify.c src/flow_manifest.c
+SRC = src/main.c src/bundle.c $(FRONT) $(TARGET) $(DB) $(FLOW)
 KERNEL = $(filter-out src/front/front.c src/front/lower.c src/front/entry.c,$(FRONT))
 FRONT_TOOL = test/fronttool.c $(KERNEL)
 PATH_TOOL = test/pathtool.c $(KERNEL)
 GATE = test/gate.c $(KERNEL) src/front/front.c src/front/entry.c src/verify.c src/interpret.c build/domain.c
 TASK_TOOL = test/tasktool.c $(filter-out test/gate.c,$(GATE))
+S6_TOOL = test/s6tool.c $(filter-out test/gate.c,$(GATE))
+FLOW_SCAN = test/flowscan.c $(filter-out test/gate.c,$(GATE)) $(FLOW) src/wasm.c src/scan.c
 HEADERS = $(wildcard src/*.h src/front/*.h src/db/*.h)
 
 NODE = /opt/homebrew/bin/node
@@ -28,7 +31,7 @@ SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0
 OPENSSL ?= /opt/homebrew/opt/openssl
 DB_INCLUDES = -I$(SQLITE_DIR) -I$(OPENSSL)/include
 DB_LIBS = build/probe/sqlite3.o -L$(OPENSSL)/lib -lcrypto
-STORAGE = $(FRONT) src/verify.c src/interpret.c $(DB)
+STORAGE = $(FRONT) src/verify.c src/interpret.c $(DB) $(FLOW)
 DB_FAIL = test/dbfail.c $(STORAGE)
 
 .PHONY: build check check-clang check-clang-sqlite check-clang-db clean probes probe-jspi probe-sqlite verify-sqlite probe-hash
@@ -40,8 +43,12 @@ build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
 	$(TCC) -run gen/embed.c domain/domain.lang build/domain.c
 
-build/langc: $(SRC) $(HEADERS) build/domain.c build/probe/sqlite3.o $(SQLITE_H)
-	$(TCC) $(CFLAGS) $(DB_INCLUDES) -o $@ $(SRC) build/domain.c $(DB_LIBS)
+build/launcher.c: runtime/runner.mjs gen/embed.c
+	mkdir -p build
+	$(TCC) -run gen/embed.c runtime/runner.mjs build/launcher.c launcher
+
+build/langc: $(SRC) $(HEADERS) build/domain.c build/launcher.c build/probe/sqlite3.o $(SQLITE_H)
+	$(TCC) $(CFLAGS) $(DB_INCLUDES) -o $@ $(SRC) build/domain.c build/launcher.c $(DB_LIBS)
 
 build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
@@ -62,6 +69,19 @@ build/gate: $(GATE) $(HEADERS)
 build/tasktool: $(TASK_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o $@ $(TASK_TOOL)
+
+build/flowscan: $(FLOW_SCAN) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(FLOW_SCAN)
+
+build/s6tool: $(S6_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(S6_TOOL)
+
+.PHONY: check-workflow
+check-workflow: build/langc build/s6tool build/flowscan
+	build/flowscan
+	env DENO_NO_UPDATE_CHECK=1 build/s6tool
 
 # Link the SQLite object first. TinyCC on Darwin can otherwise report
 # overlapping GOT bindings for the POSIX calls shared with the driver.
@@ -87,12 +107,13 @@ build/probe/db-speed: probe/db-speed.c $(STORAGE) $(HEADERS) build/domain.c buil
 	$(CC) $(CLANG_FLAGS) $(DB_INCLUDES) probe/db-speed.c
 	$(TCC) $(CFLAGS) $(DB_INCLUDES) -o $@ build/probe/sqlite3.o probe/db-speed.c $(STORAGE) build/domain.c -L$(OPENSSL)/lib -lcrypto
 
-check-clang: build/domain.c check-clang-sqlite check-clang-db
-	$(CC) $(CLANG_FLAGS) $(DB_INCLUDES) $(SRC) build/domain.c
+check-clang: build/domain.c build/launcher.c check-clang-sqlite check-clang-db
+	$(CC) $(CLANG_FLAGS) $(DB_INCLUDES) $(SRC) build/domain.c build/launcher.c
+	$(CC) $(CLANG_FLAGS) gen/embed.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SAFETY_TOOL)
-	$(CC) $(CLANG_FLAGS) test/gate.c test/tasktool.c
+	$(CC) $(CLANG_FLAGS) test/gate.c test/tasktool.c test/s6tool.c test/flowscan.c
 
 build/probe/jspi.wasm: probe/jspi.wat
 	mkdir -p build/probe
@@ -133,11 +154,13 @@ probe-hash: probe/hash-speed.c
 
 probes: probe-jspi probe-sqlite
 
-check: build build/gate build/tasktool check-clang probes check-db
+check: build build/gate build/tasktool build/s6tool build/flowscan check-clang probes check-db
 	build/fronttool
 	build/pathtool
 	build/tasktool
+	build/flowscan
 	env DENO_NO_UPDATE_CHECK=1 build/gate
+	env DENO_NO_UPDATE_CHECK=1 build/s6tool
 
 clean:
 	rm -rf build

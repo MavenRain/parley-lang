@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "target.h"
+#include "flow.h"
 
 #define WASM_DEPTH_MAX (IR_MAX_STACK * 3u)
 
@@ -385,6 +386,187 @@ int target_abi_line(const IrFunc *fn, FILE *out, FILE *err) {
   ok = s.data && signature(&s, fn) && fwrite(s.data, 1, s.count, out) == s.count;
   free(s.data);
   return ok;
+}
+
+/* Workflow ABI 1. Keep the kit's bounded two-pass sink. Use one flat
+   function and a fixed memory. Only the four imports can be called. */
+static int get32(Sink *s, uint32_t reg) {
+  return op2(s, OP_LOCAL_GET, reg);
+}
+
+static int set32(Sink *s, uint32_t reg) {
+  return op2(s, OP_LOCAL_SET, reg);
+}
+
+static int word32(Sink *s, uint32_t n) {
+  uint64_t bits = n;
+  if (n & 0x80000000u) bits |= UINT64_C(0xffffffff00000000);
+  return i32_const(s, bits);
+}
+
+/* A false host assumption returns a boundary error. Even on corruption
+   there is no need for a trap, unchecked offset sum or wrapped cursor. */
+static int fail_if(Sink *s) {
+  return op2(s, OP_IF, TYPE_EMPTY) && word32(s, (uint32_t)-2) &&
+         put_byte(s, OP_RETURN) && put_byte(s, OP_END);
+}
+
+static int address(Sink *s, uint32_t memory, uint32_t reg, uint32_t need) {
+  return memory >= need && get32(s, reg) && word32(s, memory - need) &&
+         put_byte(s, 0x4b) && fail_if(s);
+}
+
+static int emit_step(Sink *s, const FlowIns *i, uint32_t memory) {
+  uint32_t a = i->a, b = i->b, d = i->dst;
+  unsigned op;
+  switch (i->op) {
+  case F_CONST: return word32(s, a) && set32(s, d);
+  case F_MOVE: return get32(s, a) && set32(s, d);
+  case F_ADD:
+    if (!get32(s, a) || !word32(s, UINT32_MAX) || !get32(s, b) ||
+        !put_byte(s, 0x6b) || !put_byte(s, 0x4b) || !fail_if(s)) return 0;
+    op = 0x6a;
+    break;
+  case F_SUB:
+    if (!get32(s, a) || !get32(s, b) || !put_byte(s, 0x49) || !fail_if(s)) return 0;
+    op = 0x6b;
+    break;
+  case F_EQ:  op = 0x46; break;
+  case F_NE:  op = 0x47; break;
+  case F_LT:  op = 0x49; break;
+  case F_GT:  op = 0x4b; break;
+  case F_AND: op = 0x71; break;
+  case F_OR:  op = 0x72; break;
+  case F_SHR: op = 0x76; break;
+  case F_LOAD:
+    return address(s, memory, a, b+4) && get32(s, a) &&
+           op2(s, 0x28, 2) && put_uleb(s, b) && set32(s, d);
+  case F_BYTE:
+    return address(s, memory, a, 1) && get32(s, a) &&
+           op2(s, 0x2d, 0) && put_byte(s, 0) && set32(s, d);
+  case F_STORE:
+    return address(s, memory, a, b+4) && get32(s, a) && get32(s, i->c) &&
+           op2(s, 0x36, 2) && put_uleb(s, b);
+  case F_NAT_EQ: case F_NAT_LE:
+    return address(s, memory, a, 8) && address(s, memory, b, 8) &&
+           get32(s, a) && memarg(s, OP_I64_LOAD, 0) &&
+           get32(s, b) && memarg(s, OP_I64_LOAD, 0) &&
+           put_byte(s, i->op == F_NAT_EQ ? OP_I64_EQ : OP_I64_LE_U) && set32(s, d);
+  case F_IF: return get32(s, a) && op2(s, OP_IF, TYPE_EMPTY);
+  case F_ELSE: return put_byte(s, OP_ELSE);
+  case F_END: return put_byte(s, OP_END);
+  case F_LOOP:
+    return word32(s, a) && set32(s, d) && op2(s, OP_LOOP, TYPE_EMPTY) &&
+           get32(s, d) && put_byte(s, 0x45) && fail_if(s) && get32(s, d) &&
+           word32(s, 1) && put_byte(s, 0x6b) && set32(s, d);
+  case F_REPEAT:
+    return get32(s, a) && op2(s, OP_BR_IF, 0) && put_byte(s, OP_END);
+  case F_RETURN: return get32(s, a) && put_byte(s, OP_RETURN);
+  case F_CALL_START:
+    return word32(s, a) && word32(s, FLOW_DESC) && get32(s, b) &&
+           op2(s, 0x10, F_START) && set32(s, d);
+  case F_CALL_WAIT: return op2(s, 0x10, F_WAIT) && set32(s, d);
+  case F_CALL_READ:
+    return get32(s, a) && get32(s, b) && get32(s, i->c) &&
+           op2(s, 0x10, F_READ) && set32(s, d);
+  case F_CALL_CANCEL: return get32(s, a) && op2(s, 0x10, F_CANCEL) && set32(s, d);
+  default: return 0;
+  }
+  return get32(s, a) && get32(s, b) && put_byte(s, op) && set32(s, d);
+}
+
+static int flow_types(Sink *s, const void *arg) {
+  const unsigned arity[] = {3, 0, 1};
+  (void)arg;
+  if (!put_uleb(s, 3)) return 0;
+  for (unsigned i = 0; i < 3; ++i) {
+    if (!op2(s, TYPE_FUNC, arity[i])) return 0;
+    for (unsigned j = 0; j < arity[i]; ++j)
+      if (!put_byte(s, 0x7f)) return 0;
+    if (!put_uleb(s, 1) || !put_byte(s, 0x7f)) return 0;
+  }
+  return 1;
+}
+
+static int flow_imports(Sink *s, const void *arg) {
+  const char *names[] = {"start", "wait", "read", "cancel"};
+  const unsigned types[] = {0, 1, 0, 2};
+  (void)arg;
+  if (!put_uleb(s, F_IMPORTS)) return 0;
+  for (unsigned i = 0; i < F_IMPORTS; ++i)
+    if (!put_name(s, "parley") || !put_name(s, names[i]) || !op2(s, 0, types[i])) return 0;
+  return 1;
+}
+
+static int flow_function(Sink *s, const void *arg) {
+  (void)arg;
+  return put_uleb(s, 1) && put_uleb(s, 1);
+}
+
+static int flow_memory(Sink *s, const void *arg) {
+  const Flow *f = arg;
+  return put_uleb(s, 1) && put_byte(s, 1) && put_uleb(s, f->pages) && put_uleb(s, f->pages);
+}
+
+static int flow_exports(Sink *s, const void *arg) {
+  (void)arg;
+  return put_uleb(s, 2) && put_name(s, "memory") && op2(s, 2, 0) &&
+         put_name(s, "run") && op2(s, 0, F_IMPORTS);
+}
+
+static int flow_body(Sink *s, const void *arg) {
+  const Flow *f = arg;
+  if (!put_uleb(s, 1) || !put_uleb(s, f->locals) || !put_byte(s, 0x7f)) return 0;
+  for (uint32_t j = 0; j < f->count; ++j)
+    if (!emit_step(s, f->code+j, f->pages * 65536u)) return 0;
+  return word32(s, (uint32_t)-2) && put_byte(s, OP_END);
+}
+
+static int flow_code(Sink *s, const void *arg) {
+  return put_uleb(s, 1) && sized(s, flow_body, arg);
+}
+
+static int flow_data(Sink *s, const void *arg) {
+  const Flow *f = arg;
+  if (!put_uleb(s, 1) || !put_uleb(s, 0) || !word32(s, FLOW_BASE) ||
+      !put_byte(s, OP_END) || !put_uleb(s, f->size - FLOW_BASE)) return 0;
+  for (uint32_t j = FLOW_BASE; j < f->size; ++j)
+    if (!put_byte(s, f->data[j])) return 0;
+  return 1;
+}
+
+static int flow_contract(Sink *s, const void *arg) {
+  const Flow *f = arg;
+  if (!put_name(s, "parley.workflow")) return 0;
+  for (const char *p = f->manifest; *p; ++p)
+    if (!put_byte(s, (unsigned char)*p)) return 0;
+  return 1;
+}
+
+static int workflow(Sink *s, const Flow *f) {
+  const unsigned char preamble[] = {0, 97, 115, 109, 1, 0, 0, 0};
+  for (size_t i = 0; i < sizeof preamble; ++i)
+    if (!put_byte(s, preamble[i])) return 0;
+  return section(s, 0, flow_contract, f) && section(s, SECTION_TYPE, flow_types, f) &&
+         section(s, 2, flow_imports, f) && section(s, SECTION_FUNCTION, flow_function, f) &&
+         section(s, SECTION_MEMORY, flow_memory, f) && section(s, SECTION_EXPORT, flow_exports, f) &&
+         section(s, SECTION_CODE, flow_code, f) && section(s, 11, flow_data, f);
+}
+
+int target_flow_module(const Flow *f, unsigned char **bytes, size_t *n) {
+  Sink s = {0};
+  if (!bytes || !n || !flow_verified(f) || !workflow(&s, f)) return 0;
+  s.data = malloc(s.count);
+  if (!s.data) return 0;
+  s.capacity = s.count;
+  s.count = 0;
+  if (!workflow(&s, f) || s.count != s.capacity || !target_flow_scan(f, s.data, s.count)) {
+    free(s.data);
+    return 0;
+  }
+  *bytes = s.data;
+  *n = s.count;
+  return 1;
 }
 
 static int module(Sink *s, const IrProgram *prog) {

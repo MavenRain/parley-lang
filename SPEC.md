@@ -3,8 +3,9 @@
 The [design](design/DESIGN.md) gives the
 requirements. [PLAN section 1](docs/PLAN.md#1-rulings) records the
 user's 16 answers and the pinned port source. The requirements below
-describe the intended language. S5 adds [Task paths and offline
-execution](docs/TASK.md) alongside [checked data](docs/DATA.md),
+describe the intended language. S6 adds [one embedded Wasm and JSPI
+executable](docs/WORKFLOW.md) on top of [Task paths and offline
+execution](docs/TASK.md), [checked data](docs/DATA.md),
 [checked storage](docs/STORAGE.md), the
 [kernel and scalar target](docs/KERNEL.md) and S1 probes.
 [CAPABILITY](probe/CAPABILITY.md) separates measurements
@@ -412,7 +413,8 @@ Before any prompt, check both JSPI functions, input and output bounds,
 resource reservations, requested permissions and provider availability.
 Emit `NoJspi` before SDK initialization if either function is missing.
 Wrap entry exports with `WebAssembly.promising`. Use the following four
-private imports. Their byte layouts and version negotiation need O5.
+private imports. S6 defines their byte layouts, tags and ABI 1 framing
+in [WORKFLOW](docs/WORKFLOW.md#abi-1).
 
 | Import | Contract |
 |---|---|
@@ -481,13 +483,13 @@ remains. The implementation choices below still need verification.
 
 | ID | Issue | What closes it |
 |---|---|---|
-| O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) with computational paths, formation, erasure, refusals and an emitted-module scan. Recheck these obligations for each extension. |
+| O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) and S6 verifies the [workflow target](docs/WORKFLOW.md) with register checks, fixed memory, unsigned guards, byte-level scanner controls and WABT disassembly. Recheck these obligations for each extension. |
 | O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Four [independent vectors](docs/STORAGE.md#independent-vectors) and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
-| O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates). The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs and bounds, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
-| O4 | Task paths with effects, tie order and resource accounting | S5 checks nine paths, tie grids, cancellation, regrouping and write refusals in the [source runner](docs/TASK.md). S6 must compare both engines with it and S7 must prove isolation or refuse interference. |
-| O5 | Event representation, stream scope, decode and ABI | S4 fixes [checked data and codecs](docs/DATA.md). S5 handles stream order, snapshots, overflow, terminal errors and late records. S6 owns byte layout, S7 split UTF-8 and S8 scoped consumption in a dialog. |
+| O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates) and extended in S4, S5 and S6. The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs, scalar, Task and S6 workflow bounds, residual demands, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
+| O4 | Task paths with effects, tie order and resource accounting | S5 checks nine paths, tie grids, cancellation, regrouping and write refusals in the [source runner](docs/TASK.md). S6 compares both pinned Node and Deno mock executables against S5 across all nine paths, 1296 grid worlds and focused cases with zero mismatches. S7 must prove isolation or refuse interference for real adapters. |
+| O5 | Event representation, stream scope, decode and ABI | S4 fixes [checked data and codecs](docs/DATA.md). S5 handles stream order, snapshots, overflow, terminal errors and late records. S6 fixes ABI 1 byte layout, validation, missing vs measured-zero counts and tags in [WORKFLOW](docs/WORKFLOW.md#abi-1). S7 owns split UTF-8 and S8 owns scoped consumption in a dialog. |
 | O6 | SDK capabilities and confinement | S7 verifies the three package versions on both runtimes, role and mode enforcement, buffering, retry control, loss of session and cancellation. Use offline fixtures for each fault. Require verified ACP policy, a configured Pi model and fresh approval for any later live attempts. |
-| O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 to S9 must verify host costs, expiry supervision, preflight, storage and stack reservations and identical JSON and launcher numbers. Include hidden provider work and a stalled child as negative tests. |
+| O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 establishes the offline [execution envelope](docs/WORKFLOW.md#resource-limits-and-o7), preflights JSPI, host capacities, reservations and unaccounted work, prints checked P and W separately from stdout and supervises expiry with a stalled-worker negative control on Node and Deno. S7 to S9 must verify real adapter costs and `check --json` parity. |
 | O8 | Survey gaps and minimality | S10 runs the four [mock ports](docs/CORPUS.md#ranked-s10-ports). Try grouping, deduplication, retry, incremental decoding and panels as bounded folds first. Check missing file and HTTP inputs at the entry boundary. Bring a minimal counterexample before proposing a new primitive. |
 | O9 | Adoption and funding | S10 delivers drafts for user installation. S11 awaits user-supplied prices, payee, facilitator and channels, and separate approval for listing. No S1 publication, payment setup or global rule installation. |
 
@@ -506,5 +508,6 @@ the work.
 
 **M0 complete at S4.** S1 supplies the specification, probes and corpus.
 S2 adds the kernel and bounded scalar target. S3 stores checked graphs.
-S4 adds checked workflow data. S5 begins M1 with checked tasks and an
-offline source runner. Mock Wasm and JSPI execution come next in S6.
+S4 adds checked workflow data. S5 and S6 advance M1 with checked tasks,
+the offline source oracle and the embedded Wasm and JSPI mock executable
+for pinned Node and Deno. Real provider adapters come next in S7.

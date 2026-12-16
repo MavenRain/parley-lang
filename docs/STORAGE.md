@@ -158,6 +158,16 @@ Scalar evidence still starts with the format byte. Budgets are checked
 evidence outside the definition key. Incompatible changes need explicit
 versioning.
 
+### S6 workflow obligation replay
+
+Format 1 syntax tags, domain ordinals, hash prefixes, schema tables and
+all four independent key vectors are unchanged in S6. Admission and
+affected updates additionally run [workflow lowering and verification](WORKFLOW.md#checked-entry-and-control)
+on every `Entry`, replaying fixed memory, work, stack, supervised timer
+(`WASM_DEADLINE`, `WASM_RESERVE`) and residual demand (`REFUSE_RESIDUAL`)
+obligations before committing. A failed replay rolls back the database
+and preserves the prior graph.
+
 ### Independent vectors
 
 The tests use `shasum -a 384` results for hand-framed inputs and compare
@@ -323,8 +333,9 @@ and retry it as a unit.
 The CLI bounds each live count and encoded ordinal at 65536 and each
 canonical stream (`core` and `type`) at 16 MiB, streaming both into
 SHA-384. The compiler arena is 1 GiB. Source input is at most 1 MiB.
-Resource exhaustion can refuse an otherwise valid graph. This host slice
-uses the scalar ABI only.
+Resource exhaustion can refuse an otherwise valid graph. Both the
+scalar Wasm ABI and the S6 workflow `Entry` obligations run on check
+and database replay.
 
 ## Port record
 

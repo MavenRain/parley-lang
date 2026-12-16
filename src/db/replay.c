@@ -3,6 +3,7 @@
 #include "db/internal.h"
 #include "front/lower.h"
 #include "front/data.h"
+#include "flow.h"
 
 static int fits(Store *s, int add, const Value *a, const Value *b) {
   if (!a || !b || a->kind != VAL_NAT || b->kind != VAL_NAT ||
@@ -153,6 +154,7 @@ int prove_node(Store *s, Node *n) {
     TaskBudget task;
     if (!task_budget(m, i, &task)) return 0;
     if (task.wall_ms) {
+      if (task_entry(m, d->type) && !flow_compile(m, i, &task, NULL)) return 0;
       if (n->size.def != 1) return db_error(s, "DB_CORRUPT", "unexpected Task definition group");
       if (!encode_task_budget(s, n, &task)) return 0;
       ++s->budgets;

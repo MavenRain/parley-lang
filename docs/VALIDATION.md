@@ -3,6 +3,75 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S6 on AArch64 Darwin
+
+`make check` builds `build/flowscan` and `build/s6tool` alongside all S1
+through S5 probes, scalar safety, storage and source-oracle checks, and
+checks every C source with Clang `-std=c99 -Wall -Wextra -Wswitch-enum
+-Werror`. See [WORKFLOW](WORKFLOW.md) for ABI 1, preflight, supervision
+and remaining limits.
+
+| Check | Observed |
+|---|---:|
+| Examples and focused scalar programs | 13 + 61 |
+| Refusal fixtures in scalar gate (parse, check, S2, S4, S5, runtime IR) | 9 + 19 + 71 + 49 + 71 + 2 |
+| Evaluation vectors and invalid scalar host requests | 86 / 17 |
+| Proof, layout and module controls | 116 |
+| Scalar modules validated and disassembled | 77 |
+| Source and IR comparisons / scalar Wasm comparisons (Node + Deno) | 2239 / 4478 |
+| Mock CLI results, exact bounds, host and observer refusals | 25 / 28 / 5 / 3 |
+| Tasktool grid worlds, completed runs and assertions | 1296 / 9124 / 64140 |
+| Storage commands, expected refusals and assertions | 1070 / 424 / 31179 |
+| Storage initial refusals (S2, S4, S5, S6) | 101 + 49 + 71 + 3 |
+| Storage round trips (S2, S4, S5, S6) | 68 + 8 + 5 + 3 |
+| Workflow byte-scan single-byte mutants and truncations refused | 6141 + 6141 |
+| Workflow executables built, scanned, validated and disassembled | 47 |
+| Workflow grid worlds and oracle results compared per engine | 1296 / 19541 |
+| Workflow JS assertions and paired path observations per engine (Node + Deno) | 303901 / 10380 |
+| Workflow C harness assertions in s6tool | 84862 |
+| Mismatches, unexpected traps and failures across all suites | 0 |
+
+- [workflows.lang](../test/s6/workflows.lang),
+  [boundaries.lang](../test/s6/boundaries.lang) and
+  [solo.lang](../test/s6/solo.lang) discharge compound and Task path laws
+  across all nine Task constructors (including `firstAssoc` on pure and
+  scheduled races, duplicate requests, stream observers and missing vs
+  measured-zero usage counts). [time.lang](../test/s6/time.lang),
+  [memory.lang](../test/s6/memory.lang) and
+  [demand.lang](../test/s6/demand.lang) pin `WASM_DEADLINE`,
+  `WASM_RESERVE` and `REFUSE_RESIDUAL` on `check`, `build` and storage.
+- [flowscan.c](../test/flowscan.c) tests the independent Wasm byte
+  reader against claim tampering (`steps`, `stack`), induction-variable
+  overwrite, invalid spans, a trailing byte and all 6141 single-byte
+  mutations and 6141 truncations of the `lRace` module.
+- [s6tool.c](../test/s6tool.c) verifies single-file `.mjs` publication
+  (refusing `.wasm` workflow targets and leaving no sidecars), six
+  executable mutations via `langc scan --bytes`, WABT `wasm-validate`
+  and `wasm-objdump` (confirming only the four `parley.*` imports,
+  `parley.workflow`, loop control and absence of `unreachable`,
+  `call_indirect` and `memory.grow`), CLI exit codes 0 (`Success`), 1
+  (`HandledFailure` on `lRace`), 2 (`NoJspi`, `MockWorld`, host file
+  `Denied` and `InputLimit`) and 3 (`OutputFailure` on broken stdout
+  pipes) on pinned Node and Deno, and 19541 oracle comparisons
+  across 1296 grid worlds and focused edge cases.
+- [workflow.mjs](../test/workflow.mjs) checks `NoJspi` with each JSPI
+  API removed individually, manifest and capability preflight, exact
+  `u32` and span validation, `validateRecord` mutations across Reply,
+  Usage, Delta, Tool and Fault layouts, mutated descriptor rejection,
+  offer-bound `start`/`read`/`cancel`, Wasm-initiated idempotent
+  `cancel`, synchronous and suspended reentry, slot reuse generations,
+  thrown/rejected adapters and imports, illegal promise and overflow
+  returns, teardown that preserves the first error and stops all live
+  slots, drained late failures, stalled-worker expiry supervision
+  before and after grant ([s6-stall.mjs](../test/s6-stall.mjs)) and
+  10380 paired path observations on both Node and Deno.
+- [dbtool.c](../test/dbtool.c) preserves format 1 and all four
+  independent key vectors, round-trips the three S6 positive files,
+  refuses the three S6 negative files on admission, replays S6
+  `WASM_RESERVE`, `WASM_DEADLINE`, `PATH_END` and `REFUSE_RESIDUAL`
+  obligations on dependency updates with rollback, and checks `why` for
+  all four S6 diagnostic codes.
+
 ## S5 on AArch64 Darwin
 
 The [source runner](TASK.md) executes checked descriptions against a

@@ -22,4 +22,8 @@ int target_write(const IrProgram *prog, TargetPart part, FILE *out, FILE *err);
 /* Validate actual bytes against the proved IR before writing. */
 int target_scan(const IrProgram *prog, const unsigned char *bytes, size_t n, FILE *err);
 
+struct Flow;
+int target_flow_module(const struct Flow *f, unsigned char **bytes, size_t *n);
+int target_flow_scan(const struct Flow *f, const unsigned char *bytes, size_t n);
+
 #endif
