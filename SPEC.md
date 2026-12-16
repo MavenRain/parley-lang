@@ -182,8 +182,8 @@ The following signatures use type parameters implicitly. `(A,B)` is a
 product. S4 implements the seven B1 to B5 data operations from `append`
 through `decode C` in the parser, checker, evaluator and store. See
 [DATA](docs/DATA.md). S5 implements `done` through `ask` and `entry`
-with an [offline mock](docs/TASK.md). The three dialog operations are
-planned for S8.
+with an [offline mock](docs/TASK.md). S8 implements B7 and the scoped
+[dialog observer](docs/DIALOG.md).
 
 ```text
 append    : Text -> Text -> Text
@@ -203,11 +203,12 @@ ask       : Agent -> Prompt -> Limits -> Task (Result Reply Fault)
 dialog    : (S -> Reply -> Option (Prompt, S)) -> S -> Dialog
 step      : Dialog -> Reply -> Option (Prompt, Dialog)
 converse  : Agent -> Prompt -> Limits -> Nat -> Dialog -> Task (Result (List Reply) Fault)
+watchDialog : Agent -> Prompt -> Limits -> Nat -> Dialog -> S -> (S -> Event -> S) -> (S -> Result Reply Fault -> A) -> Task (Result (List Reply) Fault, List A)
 entry     : InputLimits -> (List Text -> Task Exit) -> Entry
 ```
 
 B1 to B5 also have literals, validated constructors, projections and
-exhaustive matches. In `watch` and `dialog`, state `S` and output `A`
+exhaustive matches. In `watch`, `dialog` and `watchDialog`, state `S` and output `A`
 must be checked closed data (excluding `TurnStream`, `Dialog`, `Task`
 and closures). `Ordering` has less, equal and greater cases. Use
 total bytewise comparison and bounded concatenation. The checker must
@@ -300,7 +301,11 @@ assume that provisional text equals the final text. `ask a p lim` is
 defined as `watch a p lim unit (fun _ _ => unit) (fun _ r => r)` and has
 the same limits. Preserve the same stream view in dialog turns through
 a scoped observation of each turn. The plain `converse` view discards
-the event summaries. O5 fixes the surface for retaining them.
+the event summaries. For O5, `watchDialog a p lim n d init onEvent onEnd`
+returns the same result paired with a list of summaries. Each turn
+folds from `init` and contributes exactly one `onEnd` value, in order,
+including an observed fault. Zero fuel gives `(Ok [], [])`. The observer
+has no access to the dialog state or the next turn's stream.
 
 `dialog f s` introduces a guarded `Dialog` over checked closed state `S`,
 with step law `step (dialog f s) r = map (fun (p, s') => (p, dialog f s')) (f s r)`.
@@ -486,11 +491,11 @@ remains. The implementation choices below still need verification.
 |---|---|---|
 | O1 | Kernel and host safety, including F6, F9, F10, F14 and F15 limits | S2 checks the [scalar subset](docs/KERNEL.md) and S6 verifies the [workflow target](docs/WORKFLOW.md) with register checks, fixed memory, unsigned guards, byte-level scanner controls and WABT disassembly. Recheck these obligations for each extension. |
 | O2 | Key format, speed and security assumptions | Closed for [format 1](docs/STORAGE.md#format-1). SHA-384 led the [checked workload](probe/CAPABILITY.md#checked-definitions-and-updates). Four [independent vectors](docs/STORAGE.md#independent-vectors) and an unequal-byte collision test guard all 48 bytes. Revisit for a changed workload or security target. |
-| O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates) and extended in S4, S5 and S6. The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs, scalar, Task and S6 workflow bounds, residual demands, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
-| O4 | Task paths with effects, tie order and resource accounting | S5 checks nine paths, tie grids, cancellation, regrouping and write refusals in the [source runner](docs/TASK.md). S6 compares both pinned mock executables against S5 across all nine paths, 1296 grid worlds and focused cases. S7 refuses conflicting work without confirmed settlement. |
-| O5 | Event representation, stream scope, decode and ABI | S4 fixes [checked data and codecs](docs/DATA.md). S5 handles stream order, snapshots, overflow, terminal errors and late records. S6 fixes [ABI 1](docs/WORKFLOW.md#abi-1) layouts, validation, missing vs measured-zero counts and tags. S7 checks split UTF-8 and provider records. S8 owns scoped consumption in a dialog. |
-| O6 | SDK capabilities and confinement | [S7](docs/PROVIDERS.md) checks pinned packages, mode enforcement, buffering, retry control, loss of session and cancellation on both engines. ACP still lacks policy proof. Pi requires a configured model and refuses WorkspaceWrite. Require fresh approval and a cap for any live test. |
-| O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 establishes the [execution envelope](docs/WORKFLOW.md#resource-limits-and-o7) with capacity and JSPI checks, separate P and W reporting and supervised expiry on both engines. S7 checks adapter reservations, unaccounted work, child deadlines and bounded close. S8 must cover dialog steps and S9 must verify `check --json` parity. |
+| O3 | Reusing type checks in a dependent graph | Closed for the [S3 rules](docs/STORAGE.md#updates) and extended in S4, S5, S6 and S8. The gate compares incremental and fresh builds, checks zero dependent type checks, invalid proofs, scalar, Task and S6 workflow bounds, residual demands, inferred shifts, partial and complete repairs, stale reads, rollback and export with reimport. Extend replay for every new typing rule. |
+| O4 | Task paths with effects, tie order and resource accounting | S5 checks nine paths, tie grids, cancellation, regrouping and write refusals in the [source runner](docs/TASK.md). S6 compares both pinned mock executables against S5 across all nine paths, 1296 grid worlds and focused cases. S7 refuses conflicting work without confirmed settlement. S8 checks serial and concurrent dialogs under the same bounds. |
+| O5 | Event representation, stream scope, decode and ABI | S4 fixes [checked data and codecs](docs/DATA.md). S5 handles stream order, snapshots, overflow, terminal errors and late records. S6 fixes [ABI 1](docs/WORKFLOW.md#abi-1) layouts, validation, missing vs measured-zero counts and tags. S7 checks split UTF-8 and provider records. S8 scopes a fresh fold to each turn through `watchDialog`. |
+| O6 | SDK capabilities and confinement | [S7](docs/PROVIDERS.md) checks pinned packages, mode enforcement, buffering, retry control, loss of session and cancellation on both engines. ACP still lacks policy proof. Pi requires a configured model and refuses WorkspaceWrite. S8 checks serial reuse only for tool-free ReadOnly Pi. Require fresh approval and a cap for any live test. |
+| O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 establishes the [execution envelope](docs/WORKFLOW.md#resource-limits-and-o7) with capacity and JSPI checks, separate P and W reporting and supervised expiry on both engines. S7 checks adapter reservations, unaccounted work, child deadlines and bounded close. S8 bounds dialog steps and history. S9 must verify `check --json` parity. |
 | O8 | Survey gaps and minimality | S10 runs the four [mock ports](docs/CORPUS.md#ranked-s10-ports). Try grouping, deduplication, retry, incremental decoding and panels as bounded folds first. Check missing file and HTTP inputs at the entry boundary. Bring a minimal counterexample before proposing a new primitive. |
 | O9 | Adoption and funding | S10 delivers drafts for user installation. S11 awaits user-supplied prices, payee, facilitator and channels, and separate approval for listing. No S1 publication, payment setup or global rule installation. |
 

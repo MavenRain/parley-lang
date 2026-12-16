@@ -6,7 +6,7 @@ an empty schedule. Neither path imports an SDK, reads a provider key
 or dispatches a real turn. Use a leading `--` to pass option-like text
 as arguments.
 
-**Live testing requires separate approval with a prompt cap.** S7 ran
+**Live testing requires separate approval with a prompt cap.** S7 and S8 ran
 zero live prompts. The S1 allowance is closed. Keep the installed-SDK
 checks separate from `make check`.
 
@@ -157,7 +157,7 @@ memory. File-based auth, model catalog downloads, context files,
 prompt templates, skills, themes, compaction and warming are disabled.
 The adapter checks the empty tool set and history, disables provider
 and session retries and guards the model call and HTTP request
-separately. Only one streaming POST to the fixed Responses endpoint
+separately. Only one streaming POST per turn to the fixed Responses endpoint
 is allowed. Redirects, tool payloads, a changed model or a repeated
 request fail closed.
 
@@ -165,6 +165,51 @@ Text updates supply deltas. The last completed assistant message
 supplies final text. Count each finished message once. The HTTP
 adapter preserves the provider's original totals and missing fields
 before the Pi SDK subtracts cached subsets or inserts zero.
+
+## Serial dialogs
+
+An `ask` or one-turn dialog still opens a fresh session. For a cap above
+one, preflight permits only tool-free ReadOnly Pi. Codex uses ephemeral
+turns. ACP lacks the policy proof for agy 1.5.14. A statically reachable
+unsupported site refuses the whole live run before the first prompt,
+even in a later continuation. The adapter cannot emulate a continuing
+session with independent asks.
+
+A serial Pi site has one private child and one in-memory session. A
+generation begins with a readiness exchange. Each prompt has a new
+lease and a fresh observer. The adapter checks that the session is idle,
+the configured model and tool policy are unchanged, and the history
+matches the completed user and assistant texts. The SDK's initial
+system record, if present, must stay fixed. A missing or changed
+history gives `Broken LostSession`. An old listener cannot publish
+into a new generation. Independent sites have separate owners.
+
+Before each POST the adapter checks the converted request against the
+same history and system prompt. It requires `store: false`, excludes
+remote conversation and response references, and allows only text
+messages. The serialized request, including all previous messages,
+must fit in 1 MiB. A request that exceeds this limit fails before
+the POST. There is no truncation or fallback to a new session.
+
+The child and parent enforce cumulative pipe limits of 16 MiB and
+8192 records per direction. Preflight charges up to six bytes per
+escaped text byte and 256 bytes of framing per record. The outgoing
+prompt reservation alone limits a serial site to 42 turns. Response
+caps can lower that limit. The general language limit is 64 prompts.
+An unsupported reservation gives `NoCapacity` before dispatch.
+
+The readiness and prompt messages carry the remaining milliseconds.
+The child uses its own clock. The second message can only shorten
+the deadline it set at readiness. A fault at readiness ends the
+turn without sending the prompt.
+
+On a terminal success, only an immediate continuing step at the same
+site can keep the session. A stop, final reply, fault, cancellation
+or host failure releases ownership. An open that resolves after
+cancellation is closed without dispatch. The launcher drains pending
+rejections and limits cleanup to the grace period. It never retries
+or replaces the lost session. The host checks elapsed time after
+settlement so a late close still counts against the wall bound.
 
 ## Limits and failures
 
@@ -186,14 +231,15 @@ including metadata. Unsupported frames and excess traffic end the
 turn. Usage values must be exact nonnegative counts. An absent field
 stays absent. Never add cache or reasoning subsets to provider totals.
 
-The launcher reserves the event and reply areas before grant. Queued
-notices share the lease's preview region. FIFO consumption can compact
-a snapshot into consumed space. Only the active generation can publish.
+The launcher checks the session quota and reserves the event and reply
+areas before grant. Queued notices share the lease's preview region.
+FIFO consumption can compact a snapshot into consumed space.
+Only the active generation can publish.
 The first observed terminal fixes the result. The launcher stops the
 loser, drains late failures and bounds close by the cleanup grace.
 A zero grace confirms only cleanup that has already settled when the
-terminal is fixed. The isolated Pi child delivers its terminal before
-it closes the session. Its exit status then confirms that cleanup.
+terminal is fixed. The isolated Pi child delivers the last terminal
+before closing the session. Its exit status then confirms that cleanup.
 A later conflicting turn waits for settlement and receives `Denied`
 if isolation was not confirmed. The checker still rejects writes in
 races and interfering parallel joins.

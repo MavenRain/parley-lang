@@ -6,6 +6,8 @@ See [SPEC](../SPEC.md) for the contract, [CORPUS](CORPUS.md) for the
 survey and [CAPABILITY](../probe/CAPABILITY.md) for measured limits.
 S1 covered the kit sample and probes. [KERNEL](KERNEL.md) describes
 the S2 port and the E-1 and E-2 checks on scalar entries.
+See [DIALOG](DIALOG.md) for S8 session ownership and [MCP](MCP.md)
+for the offline tooling protocol.
 
 ## 1. Rulings
 

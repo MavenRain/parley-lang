@@ -14,7 +14,9 @@ typedef struct {
   Flow *f;
   uint32_t next, capacity, data_cap, watches;
   uint32_t lease[FLOW_WATCHES];
-  uint32_t repeat, arena, branches;
+  uint32_t repeat, arena, branches, links;
+  uint32_t dependency, carried[FLOW_LOCALS];
+  int observing;
   int failed;
 } Builder;
 
@@ -182,6 +184,22 @@ static const Value *sym(Builder *b, uint32_t r) {
 static uint32_t expr(Builder *b, const Value *v, unsigned depth);
 static Job task(Builder *b, const Value *v, unsigned depth);
 
+/* A nested traversal must not range over an accumulator that can grow
+   on the next iteration. Locals are allocated in lexical order, so the
+   lowest active accumulator captures the outermost such dependency. */
+static void depend(Builder *b, uint32_t acc) {
+  if (acc && (!b->dependency || acc < b->dependency)) b->dependency = acc;
+}
+
+static uint32_t input_expr(Builder *b, const Value *v, unsigned depth, uint32_t *dependency) {
+  uint32_t saved = b->dependency;
+  b->dependency = 0;
+  uint32_t result = expr(b, v, depth);
+  *dependency = b->dependency;
+  depend(b, saved);
+  return result;
+}
+
 /* Data has no runtime type or proof fields. In particular, the first
    stored field of Ok is the reply, after erasing both type arguments. */
 static int shape(Machine *m, const Value *v, uint32_t *tag, uint32_t *skip) {
@@ -235,7 +253,8 @@ static Job match(Builder *b, const Value *v, unsigned depth, int effects) {
      each call has new arguments, so it must recompute the discriminant. */
   uint32_t ptr = local(b);
   if (effects) unless(b, ptr);
-  set(b, ptr, expr(b, test, depth+1));
+  uint32_t dependency;
+  set(b, ptr, input_expr(b, test, depth+1, &dependency));
   if (effects) end(b);
   uint32_t tag = load(b, ptr, 0);
   if (v->op == OP_FIN_CASE) reject_if(b, load(b, ptr, 4));
@@ -255,8 +274,11 @@ static Job match(Builder *b, const Value *v, unsigned depth, int effects) {
         if (c->fields[j].recursive || c->fields[j].path || c->fields[j].fun) residual(b);
     } else if (v->op == OP_EITHER || (v->op == OP_OPTION_ELIM && i) ||
                (v->op == OP_ELIM && count == 2)) fields = 1;
-    for (uint32_t j = 0; !b->failed && arm && j < fields; ++j)
-      arm = apply_value(m, arm, sym(b, field(b, ptr, j)));
+    for (uint32_t j = 0; !b->failed && arm && j < fields; ++j) {
+      uint32_t part = field(b, ptr, j);
+      b->carried[part] = dependency;
+      arm = apply_value(m, arm, sym(b, part));
+    }
     if (effects) {
       Job choice = task(b, arm, depth+1);
       set(b, out.result, choice.result);
@@ -307,11 +329,59 @@ static uint32_t compare_text(Builder *b, uint32_t lhs, uint32_t rhs) {
   return cell(b, result, 0);
 }
 
+/* A dynamic list can only refer to cons cells already constructed in
+   this specialization. Payloads from read contain no lists. Count both
+   arms of alternatives and every repeated allocation. Do not use this
+   bound in a recurrent observer whose future cells are still unknown. */
+static void count_link(Builder *b) {
+  if (b->repeat > FLOW_STEPS - b->links) reserve_error(b);
+  else b->links += b->repeat;
+}
+
+static uint32_t fold_list(Builder *b, const Value *v, unsigned depth) {
+  if (b->observing) return residual(b);
+  uint32_t dependency;
+  uint32_t cur = ins(b, F_MOVE, input_expr(b, v->args[2], depth+1, &dependency), 0);
+  if (dependency) return residual(b);
+  uint32_t bound = b->links;
+  uint32_t acc = ins(b, F_MOVE, expr(b, v->args[1], depth+1), 0);
+  if (!bound) {
+    reject_if(b, load(b, cur, 0));
+    return acc;
+  }
+  if (bound > FLOW_STEPS / b->repeat) return reserve_error(b);
+  /* Keep pointers, never a second copy of each event or reply. */
+  uint32_t base = alloc_value(b, 4u * bound);
+  uint32_t top = ins(b, F_MOVE, base, 0), four = imm(b, 4);
+  when(b, load(b, cur, 0));
+  emit(b, F_LOOP, local(b), bound, 0, 0);
+  reject_if(b, ins(b, F_NE, load(b, cur, 0), imm(b, 1)));
+  put(b, top, 0, field(b, cur, 0));
+  emit(b, F_ADD, top, top, four, 0);
+  set(b, cur, field(b, cur, 1));
+  emit(b, F_REPEAT, 0, load(b, cur, 0), 0, 0);
+  emit(b, F_LOOP, local(b), bound, 0, 0);
+  emit(b, F_SUB, top, top, four, 0);
+  const Value *fn = apply_value(b->m, v->args[0], sym(b, load(b, top, 0)));
+  const Value *body = fn ? apply_value(b->m, fn, sym(b, acc)) : NULL;
+  b->carried[acc] = acc;
+  b->repeat *= bound;
+  set(b, acc, expr(b, body, depth+1));
+  b->repeat /= bound;
+  b->carried[acc] = 0;
+  if (b->dependency == acc) b->dependency = 0;
+  emit(b, F_REPEAT, 0, ins(b, F_NE, top, base), 0, 0);
+  end(b);
+  return acc;
+}
+
 static uint32_t expr(Builder *b, const Value *v, unsigned depth) {
   if (b->failed) return 0;
   if (!v || b->m->diag->set || depth >= TASK_DEPTH_MAX) return residual(b);
   if (v->kind == VAL_VAR) {
-    return v->nat >= F_RESERVED && v->nat < b->next ? (uint32_t)v->nat : residual(b);
+    if (v->nat < F_RESERVED || v->nat >= b->next) return residual(b);
+    depend(b, b->carried[v->nat]);
+    return (uint32_t)v->nat;
   }
   if (v->kind == VAL_TEXT) return imm(b, literal(b, v->text));
   if (v->kind == VAL_NAT) {
@@ -322,6 +392,7 @@ static uint32_t expr(Builder *b, const Value *v, unsigned depth) {
   }
   uint32_t tag, skip;
   if (shape(b->m, v, &tag, &skip)) {
+    if (v->op == OP_CONS) count_link(b);
     uint32_t ptr = cell(b, imm(b, tag), v->argc - skip);
     for (uint32_t i = skip; i < v->argc && !b->failed; ++i) {
       uint32_t arg = expr(b, v->args[i], depth+1);
@@ -330,6 +401,7 @@ static uint32_t expr(Builder *b, const Value *v, unsigned depth) {
     return ptr;
   }
   if (v->kind != VAL_STUCK) return residual(b);
+  if (v->op == OP_FOLD_LIST && v->argc == 3) return fold_list(b, v, depth);
   if ((v->op == OP_FIRST || v->op == OP_SECOND || v->op == OP_PROJ) && v->argc == 1) {
     uint32_t idx = v->op == OP_PROJ ? v->field : (uint32_t)(v->op == OP_SECOND);
     if (v->op == OP_PROJ &&
@@ -388,7 +460,7 @@ static int earlier(Builder *b, const Value *x, const Value *y, unsigned depth) {
   return 0;
 }
 
-static uint32_t descriptor(Builder *b, const Value *agent, TurnLimits limits) {
+static uint32_t descriptor(Builder *b, const Value *agent, TurnLimits limits, uint32_t fuel) {
   Flow *f = b->f;
   uint32_t provider, mode, skip;
   if (!shape(b->m, agent, &provider, &skip) || skip || agent->argc != 2 ||
@@ -398,7 +470,11 @@ static uint32_t descriptor(Builder *b, const Value *agent, TurnLimits limits) {
   f->providers |= 1u << provider;
   uint32_t model = literal(b, agent->args[0]->text);
   uint32_t off = space(b, FLOW_DESC);
-  word(b, off, FLOW_ABI | (provider << 8) | (mode << 16));
+  /* Keep the ABI 1 imports, record layout and one-shot descriptor.
+     A serial site requires descriptor version 2 with an explicit cap. */
+  uint32_t version = fuel > 1 ? 2u | (fuel << 24) : FLOW_ABI;
+  if (fuel > 1) f->serial = 1;
+  word(b, off, version | (provider << 8) | (mode << 16));
   word(b, off+4, model);
   word(b, off+8, limits.turn_ms);
   word(b, off+12, limits.reply_bytes);
@@ -426,7 +502,16 @@ static uint32_t observe(Builder *b, const Value *handler, uint32_t state,
                         uint32_t value, unsigned depth) {
   if (b->failed) return 0;
   const Value *fn = apply_value(b->m, handler, sym(b, state));
-  return expr(b, fn ? apply_value(b->m, fn, sym(b, value)) : NULL, depth+1);
+  b->observing = 1;
+  uint32_t result = expr(b, fn ? apply_value(b->m, fn, sym(b, value)) : NULL, depth+1);
+  b->observing = 0;
+  return result;
+}
+
+static void launch(Builder *b, uint32_t lease, uint32_t desc, uint32_t request) {
+  emit(b, F_CALL_START, lease, desc, request, 0);
+  reject_if(b, ins(b, F_EQ, lease, F_ZERO));
+  reject_if(b, ins(b, F_GT, lease, imm(b, 0x4040)));
 }
 
 static Job watch(Builder *b, const Value *v, unsigned depth) {
@@ -437,7 +522,7 @@ static Job watch(Builder *b, const Value *v, unsigned depth) {
     residual(b);
     return out;
   }
-  uint32_t desc = descriptor(b, a[0], l);
+  uint32_t desc = descriptor(b, a[0], l, 1);
   uint32_t lease = local(b), state = local(b), remaining = local(b);
   b->lease[b->watches++] = lease;
   out.result = local(b);
@@ -450,9 +535,7 @@ static Job watch(Builder *b, const Value *v, unsigned depth) {
   set(b, state, expr(b, a[3], depth+1));
   set(b, remaining, imm(b, l.events));
   uint32_t request = expr(b, a[1], depth+1);
-  emit(b, F_CALL_START, lease, desc, request, 0);
-  reject_if(b, ins(b, F_EQ, lease, F_ZERO));
-  reject_if(b, ins(b, F_GT, lease, imm(b, 0x4040)));
+  launch(b, lease, desc, request);
   otherwise(b);
   uint32_t ready = ins(b, F_SHR, F_READY, imm(b, 1));
   when(b, ins(b, F_EQ, ready, lease));
@@ -478,6 +561,125 @@ static Job watch(Builder *b, const Value *v, unsigned depth) {
   return out;
 }
 
+/* A private tail is writable only while building the result. Neither
+   the transition nor an observer can reach this list until completion. */
+typedef struct { uint32_t head, tail; } Spine;
+
+static void append_item(Builder *b, Spine list, uint32_t nil, uint32_t item) {
+  count_link(b);
+  uint32_t link = cell(b, imm(b, 1), 2);
+  put(b, link, 4, item);
+  put(b, link, 8, nil);
+  when(b, list.tail);
+  put(b, list.tail, 8, link);
+  otherwise(b);
+  set(b, list.head, link);
+  end(b);
+  set(b, list.tail, link);
+}
+
+static Job conversation(Builder *b, const Value *v, unsigned depth) {
+  Job out = {0};
+  const Value *const *a = v->args;
+  const Value *d = a[4];
+  TurnLimits l;
+  int keep = v->op == OP_WATCH_DIALOG;
+  if (!val_is(d, OP_DIALOG_INTRO) || a[3]->kind != VAL_NAT || !a[3]->nat ||
+      a[3]->nat > TASK_PROMPTS_MAX || !turn_limits(b->m, a[2], &l) ||
+      b->watches >= FLOW_WATCHES) {
+    residual(b);
+    return out;
+  }
+  uint32_t n = (uint32_t)a[3]->nat;
+  uint32_t desc = descriptor(b, a[0], l, n);
+  uint32_t lease = local(b), request = local(b), fuel = local(b), state = local(b);
+  uint32_t seed = local(b), remaining = local(b), result = local(b);
+  Spine replies = {local(b), local(b)}, summaries = {0};
+  if (keep) {
+    summaries.head = local(b);
+    summaries.tail = local(b);
+  }
+  b->lease[b->watches++] = lease;
+  out.result = keep ? local(b) : result;
+  out.term = sym(b, out.result);
+  unless(b, out.result);
+  unless(b, fuel);
+  uint32_t nil = cell(b, F_ZERO, 0);
+  set(b, fuel, imm(b, n));
+  set(b, request, expr(b, a[1], depth+1));
+  if (n > 1) set(b, state, expr(b, d->args[2], depth+1));
+  end(b);
+
+  when(b, lease);
+  uint32_t ready = ins(b, F_SHR, F_READY, imm(b, 1));
+  when(b, ins(b, F_EQ, ready, lease));
+  uint32_t terminal = ins(b, F_AND, F_READY, imm(b, 1));
+  set(b, F_READY, F_ZERO);
+  when(b, terminal);
+  b->repeat = n;
+  uint32_t value = receive(b, lease, l.reply_bytes, 2);
+  set(b, lease, F_ZERO);
+  emit(b, F_SUB, fuel, fuel, imm(b, 1), 0);
+  if (keep) append_item(b, summaries, nil, observe(b, a[7], seed, value, depth));
+  /* An Err carries the same Fault pointer for every Result type. */
+  when(b, load(b, value, 0));
+  set(b, result, value);
+  otherwise(b);
+  uint32_t reply = field(b, value, 0);
+  append_item(b, replies, nil, reply);
+  if (n > 1) {
+    when(b, fuel);
+    b->repeat = n-1;
+    uint32_t next = observe(b, d->args[1], state, reply, depth);
+    when(b, load(b, next, 0));
+    uint32_t pair = field(b, next, 0);
+    set(b, request, field(b, pair, 0));
+    set(b, state, field(b, pair, 1));
+    otherwise(b);
+    set(b, fuel, F_ZERO);
+    end(b);
+    end(b);
+  }
+  b->repeat = 1;
+  unless(b, fuel);
+  set(b, result, cell(b, F_ZERO, 1));
+  put(b, result, 4, replies.head);
+  end(b);
+  end(b);
+  if (keep) {
+    when(b, result);
+    set(b, out.result, cell(b, F_ZERO, 2));
+    put(b, out.result, 4, result);
+    put(b, out.result, 8, summaries.head);
+    end(b);
+  }
+  otherwise(b);
+  reject_if(b, ins(b, F_EQ, remaining, F_ZERO));
+  if (l.events) {
+    b->repeat = n * l.events;
+    emit(b, F_SUB, remaining, remaining, imm(b, 1), 0);
+    uint32_t event = receive(b, lease, l.event_bytes, 1);
+    if (keep) set(b, seed, observe(b, a[6], seed, event, depth));
+  }
+  end(b);
+  end(b);
+  end(b);
+
+  /* The sole start site is reached initially and immediately after a
+     successful continuing step, before any other scheduling decision. */
+  unless(b, result);
+  unless(b, lease);
+  b->repeat = n;
+  if (keep) set(b, seed, expr(b, a[5], depth+1));
+  set(b, remaining, imm(b, l.events));
+  launch(b, lease, desc, request);
+  b->repeat = 1;
+  end(b);
+  end(b);
+  end(b);
+  return out;
+}
+
 static void cancel(Builder *b, uint32_t from, uint32_t until) {
   for (uint32_t i = from; i < until && !b->failed; ++i) {
     uint32_t lease = b->lease[i];
@@ -497,6 +699,7 @@ static Job task(Builder *b, const Value *v, unsigned depth) {
   }
   if (v->kind == VAL_STUCK) return match(b, v, depth, 1);
   if (val_is(v, OP_WATCH)) return watch(b, v, depth);
+  if (val_is(v, OP_CONVERSE) || val_is(v, OP_WATCH_DIALOG)) return conversation(b, v, depth);
   if (v->argc != 2 || !(val_is(v, OP_THEN) || val_is(v, OP_BOTH) ||
                         val_is(v, OP_RACE) || val_is(v, OP_DONE))) {
     residual(b);
@@ -574,7 +777,9 @@ static int specialize(Builder *b, const Value *body, uint32_t n) {
   Machine *m = b->m;
   Flow *f = b->f;
   b->next = F_RESERVED;
-  b->watches = b->branches = b->arena = 0;
+  b->watches = b->branches = b->arena = b->links = 0;
+  b->dependency = 0;
+  memset(b->carried, 0, sizeof b->carried);
   b->repeat = 1;
   uint32_t count = imm(b, n);
   when(b, ins(b, F_EQ, F_ARGC, count));

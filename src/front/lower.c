@@ -718,6 +718,11 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_RACE:
   case OP_WATCH:
   case OP_TASK_CELL:
+  case OP_DIALOG:
+  case OP_DIALOG_INTRO:
+  case OP_STEP:
+  case OP_CONVERSE:
+  case OP_WATCH_DIALOG:
   case OP_NAT_DIV:
   case OP_NAT_MOD:
   case OP_ADD_FITS_OF:
@@ -1300,6 +1305,11 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_RACE:
   case OP_WATCH:
   case OP_TASK_CELL:
+  case OP_DIALOG:
+  case OP_DIALOG_INTRO:
+  case OP_STEP:
+  case OP_CONVERSE:
+  case OP_WATCH_DIALOG:
     return residual(l);
   case OP_NAT:
   case OP_FLAG:

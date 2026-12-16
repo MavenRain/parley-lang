@@ -186,8 +186,8 @@ The [O5 checks](../SPEC.md) span several stages.
 - [S7](PROVIDERS.md) assembles split UTF-8 across adapter chunks,
   rejects incomplete final input and tests final text, usage,
   confidentiality and fault mapping on both engines.
-- S8 must demonstrate one-pass consumption in a dialog and prevent
-  stream or session state from escaping.
+- [S8](DIALOG.md) folds each turn once and can retain a checked
+  summary per terminal. Neither streams nor sessions can escape.
 
 O7 bounds the offline mock envelope in [WORKFLOW](WORKFLOW.md#resource-limits-and-o7)
 and checks expiry supervision on Node and Deno. S7 extends the host

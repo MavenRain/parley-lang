@@ -6,11 +6,12 @@ CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
 FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/entry.c src/front/lower.c
 FRONT += src/front/text.c src/front/data.c src/front/decode.c src/front/task.c src/front/mock.c
 TARGET = src/verify.c src/interpret.c src/wasm.c src/scan.c
-SAFETY_TOOL = test/safetytool.c src/front/base.c $(TARGET) src/flow_verify.c
+SAFETY_TOOL = test/safetytool.c src/front/base.c src/front/text.c $(TARGET) src/flow_verify.c
 DB = src/db/db.c src/db/tree.c src/db/graph.c src/db/replay.c src/db/store.c \
      src/db/query.c src/db/export.c src/db/driver.c src/db/integrity.c src/db/help.c
 FLOW = src/flow.c src/flow_verify.c src/flow_manifest.c
-SRC = src/main.c src/bundle.c $(FRONT) $(TARGET) $(DB) $(FLOW)
+MCP_PROTO = src/mcp_proto.c src/front/json.c
+SRC = src/main.c src/bundle.c src/mcp.c $(MCP_PROTO) $(FRONT) $(TARGET) $(DB) $(FLOW)
 KERNEL = $(filter-out src/front/front.c src/front/lower.c src/front/entry.c,$(FRONT))
 FRONT_TOOL = test/fronttool.c $(KERNEL)
 PATH_TOOL = test/pathtool.c $(KERNEL)
@@ -90,6 +91,10 @@ check-providers: build/langc
 	$(S7_DENO) test/s7/pi-wire.mjs
 	$(S7_NODE) test/s7/workflow.mjs
 	$(S7_DENO) --allow-env=NODE_V8_COVERAGE --allow-sys=uid --allow-read=build --allow-write=build --allow-run=build/langc,$(DENO),/bin/ln test/s7/workflow.mjs
+	$(S7_NODE) test/s8/workflow.mjs
+	$(S7_DENO) --allow-env=NODE_V8_COVERAGE --allow-read=build,test/s8 --allow-write=build --allow-run=build/langc,$(DENO) test/s8/workflow.mjs
+	$(S7_NODE) test/s8/transport.mjs
+	$(S7_DENO) test/s8/transport.mjs
 
 .PHONY: check-workflow
 check-workflow: build/langc build/s6tool build/flowscan
@@ -101,6 +106,14 @@ check-workflow: build/langc build/s6tool build/flowscan
 build/dbtool: test/dbtool.c build/probe/sqlite3.o $(SQLITE_H)
 	$(TCC) $(CFLAGS) -I$(SQLITE_DIR) -o $@ build/probe/sqlite3.o test/dbtool.c
 
+build/mcptool: test/mcptool.c
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ test/mcptool.c
+
+build/mcpbounds: test/mcpbounds.c $(MCP_PROTO) src/mcp_proto.h src/front/json.h
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ test/mcpbounds.c $(MCP_PROTO)
+
 build/dbfail: $(DB_FAIL) $(HEADERS) build/domain.c build/probe/sqlite3.o $(SQLITE_H)
 	$(TCC) $(CFLAGS) -DPARLEY_DB_TEST $(DB_INCLUDES) -o $@ $(DB_FAIL) build/domain.c $(DB_LIBS)
 
@@ -111,6 +124,7 @@ check-clang-db: test/dbtool.c $(DB_FAIL) $(HEADERS) $(SQLITE_H)
 .PHONY: check-db
 check-db: check-clang-db build/langc build/dbtool build/dbfail
 	build/dbtool
+	build/dbtool s8
 
 .PHONY: probe-db
 probe-db: build/probe/db-speed
@@ -126,7 +140,7 @@ check-clang: build/domain.c build/launcher.c check-clang-sqlite check-clang-db
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SAFETY_TOOL)
-	$(CC) $(CLANG_FLAGS) test/gate.c test/tasktool.c test/s6tool.c test/flowscan.c
+	$(CC) $(CLANG_FLAGS) test/gate.c test/tasktool.c test/s6tool.c test/flowscan.c test/mcptool.c test/mcpbounds.c
 
 build/probe/jspi.wasm: probe/jspi.wat
 	mkdir -p build/probe
@@ -167,7 +181,9 @@ probe-hash: probe/hash-speed.c
 
 probes: probe-jspi probe-sqlite
 
-check: build build/gate build/tasktool build/s6tool build/flowscan check-clang probes check-db check-providers
+check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers
+	build/mcpbounds
+	build/mcptool
 	build/fronttool
 	build/pathtool
 	build/tasktool

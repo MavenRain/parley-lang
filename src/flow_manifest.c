@@ -150,7 +150,9 @@ int flow_manifest(Machine *m, Flow *f) {
          f->size, f->heap, f->arena, TEXT_BYTES_MAX, b->prompts, f->providers);
   for (uint32_t i = 0; i < f->turn_count; ++i)
     append(&j, "%s%u", i ? "," : "", f->turns[i]);
-  append(&j, "],\"names\":[");
+  if (f->serial)
+    append(&j, "],\"sessionBytes\":%u,\"names\":[", b->session_bytes);
+  else append(&j, "],\"names\":[");
   m->fuel = EVAL_FUEL_STEPS;
   int ok = !b->prompts || dictionary(m, &j);
   append(&j, "]}");

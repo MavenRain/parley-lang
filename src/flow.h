@@ -42,7 +42,7 @@ typedef struct Flow {
   unsigned char *data;
   char *manifest;
   uint32_t count, size, pages, stack, locals, steps, heap, arena;
-  uint32_t providers, turn_count;
+  uint32_t providers, turn_count, serial;
   uint32_t turns[FLOW_WATCHES];
   TaskBudget budget;
 } Flow;
@@ -54,6 +54,6 @@ int flow_verify(Flow *f);
 int flow_verified(const Flow *f);
 int flow_manifest(Machine *m, Flow *f);
 void flow_free(Flow *f);
-int flow_file(Machine *m, const Flow *f, const char *path, int scan, int bytes);
+int flow_file(Machine *m, const Flow *f, const char *path, int scan, int bytes, FILE *reply);
 
 #endif

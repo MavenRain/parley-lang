@@ -183,6 +183,7 @@ mock clock**. W makes no guarantee about elapsed time on a real host.
 |---|---:|---:|
 | `done` | 0 | 0 within the local evaluator allowance |
 | `watch` or `ask` | 1 | 2 + turn deadline + event count cap + cleanup cap |
+| `converse` or `watchDialog` | n | n times the same turn cost |
 | `then`, `both`, `first` | Sum | Sum, including a losing competitor |
 | Open finite match | Maximum over arms | Maximum over arms |
 | Entry arguments | 0 | count cap times (1 + per-argument byte cap) |
@@ -214,9 +215,13 @@ The limits below bound the source runner. A host refusal never becomes
 a generated model fault.
 
 - At most 64 prompts, W at most 4294967295 ms, and at most 512 MiB
-  for the sum of reservations for event and reply payloads. Even
-  sequential prompts count toward this conservative reservation.
-  The event allowance is the product of the count and byte caps.
+  for events, replies and retained session payloads. The event
+  allowance is the product of the count and byte caps. If any site
+  can reuse a session, reserve another `P * 65536 + replyBytes` for
+  history. Use the full entry bounds, including sequential prompts.
+  Each dialog charges all n turns and at most n minus one continuing
+  steps for positive n. Step and handler evaluation use the local
+  tick budget.
   The final reply allowance is independent. The runner checks remaining
   slots, payload bytes and time before starting each occurrence.
 - A task walk permits 8192 nodes at depth up to 256. The evaluator and
@@ -237,7 +242,8 @@ fails before opening its output. [S6](WORKFLOW.md) compiles a checked
 layout, fixed memory, preflight, JSPI supervision and a mock adapter
 cross-checked against this source oracle on pinned Node and Deno.
 [S7](PROVIDERS.md) adds adapters, mode checks, split UTF-8 input and
-provider accounting. S8 owns dialogs, session lifetime and MCP.
+provider accounting. [S8](DIALOG.md) adds guarded dialogs, session
+lifetime and the [offline MCP server](MCP.md).
 S9 owns formatting and `check --json`. Physical provider deadlines and
 billing guarantees remain outside the offline model. A prompt bound
 alone cannot bound tokens or charges.

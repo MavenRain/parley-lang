@@ -1,0 +1,2 @@
+def d := dialog (fun _ _ => none) unit
+def bad := step d (Err Reply Fault Denied)

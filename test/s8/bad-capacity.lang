@@ -1,0 +1,7 @@
+def a := Pi "p" ReadOnly
+def q := prompt "a"
+def l := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def f : Unit -> Reply -> Option (Prod Prompt Unit) := fun s _ => some (pair q s)
+def d := dialog f unit
+def wide := limits (millis 5) (bytes 1024) (bytes 4096) 4096 (millis 1)
+def bad := converse a q wide 32 d

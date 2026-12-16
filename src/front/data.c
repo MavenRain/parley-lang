@@ -1,4 +1,5 @@
 #include "front/data.h"
+#include "front/task.h"
 
 #include <string.h>
 
@@ -34,6 +35,23 @@ const Value *turn_result_type(Machine *m) {
   const Value *e = a ? data_type(m, "Fault") : NULL;
   if (!e) return NULL;
   return val_make(m, OP_FAMILY, (uint32_t)(f - m->families), 2, a, e, NULL);
+}
+
+const Value *dialog_result_type(Machine *m, const Value *summary) {
+  const Value *turn = turn_result_type(m);
+  if (!turn) return NULL;
+  const Value *list = val_make(m, OP_LIST, 0, 1, turn->args[0], NULL, NULL);
+  const Value *base = val_make(m, OP_FAMILY, turn->inst, 2, list, turn->args[1], NULL);
+  if (!summary) return base;
+  const Value *items = val_make(m, OP_LIST, 0, 1, summary, NULL, NULL);
+  return val_make(m, OP_PROD, 0, 2, base, items, NULL);
+}
+
+const Value *dialog_result(Machine *m, const Value *replies, const Value *fault) {
+  const Value *type = dialog_result_type(m, NULL);
+  if (!type) return NULL;
+  const Value *args[] = {type->args[0], type->args[1], fault ? fault : replies};
+  return data_point(m, "Result", fault != NULL, args, 3);
 }
 
 const Value *data_point(Machine *m, const char *family, uint32_t tag, const Value *const *args, uint32_t n) {
@@ -86,9 +104,11 @@ static int limits(Machine *m, const Core *t, const Env *env) {
   return 1;
 }
 
-int data_premise(Machine *m, const Core *t, const Env *env) {
+int data_premise(Machine *m, const Core *t, const Env *env, uint32_t level) {
   if (!t) return 0;
   if (t->kind != CORE_OP) return 1;
+  if (t->op == OP_DIALOG_INTRO || t->op == OP_STEP)
+    return dialog_value(m, eval_core(m, env, t), level);
   if ((t->op == OP_APPEND || t->op == OP_CTOR) &&
       !op_instance_arity_ok(m, t->op, t->inst, t->argc))
     return diag_fail(m->diag, "TYPE_MISMATCH", m->def, "invalid data operation arity");

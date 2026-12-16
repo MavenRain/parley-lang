@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, realpathSync } from 'node:fs';
 import process from 'node:process';
-import { installedProvider, providerTurn } from '../../runtime/runner.mjs';
+import { installedProvider, providerTurn, piDialogChild } from '../../runtime/runner.mjs';
 import { descriptor, answer, question } from './fixtures.mjs';
 
 const [root,home] = process.argv.slice(2);
@@ -41,6 +41,20 @@ Object.assign(site,{home,root:home,sandbox:0,retries:0,extraPrompts:0,
     assert.equal(body.model,d.model);
     assert.equal(body.tools?.length ?? 0,0);
     assert.ok(opts.body.includes(JSON.stringify(question)));
+    if (requests >= 3) {
+      assert.equal(body.store,false);
+      assert.equal(body.input[0].role,'developer');
+      const turns = body.input.slice(1).map(m =>
+        [m.role,m.content.map(x => [x.type,x.text])]);
+      const first = ['user',[['input_text',question]]];
+      assert.deepEqual(turns,requests === 3 ? [first] :
+        [first,['assistant',[['output_text',answer]]],['user',[['input_text','fixture second']]]]);
+    }
+    if (requests === 4) {
+      assert.ok(opts.body.includes(answer),'second request retains the first answer');
+      assert.ok(opts.body.includes('fixture second'),'second prompt reached the same context');
+      assert.equal(body.previous_response_id,undefined);
+    }
     if (requests === 2) return new Response('private',{status:429});
     return new Response(events.map(event => 'data: '+JSON.stringify(event)+'\n\n').join(''),
                         {headers:{'content-type':'text/event-stream'}});
@@ -60,3 +74,21 @@ await limited.closed;
 assert.deepEqual([requests,bypass],[2,0]);
 assert.deepEqual(readdirSync(home),[]);
 console.log('Pi installed SDK with local SSE and 429, requests intercepted 2, live prompts 0');
+
+const frames = [];
+const prompts = [question,'fixture second'];
+async function* input() {
+  for (const [i,prompt] of prompts.entries()) {
+    const generation = i+1;
+    const remaining = d.turn;
+    for (const x of [{type:'begin',generation,remaining},{type:'prompt',generation,remaining,prompt}])
+      yield new TextEncoder().encode(JSON.stringify(x)+'\n');
+  }
+}
+const confirmed = await piDialogChild({...d,fuel:2},site,input(),async frame => frames.push(frame));
+assert.deepEqual(frames.filter(f => f.type === 'R'),prompts.map((_,i) =>
+  ({type:'R',tag:0,text:answer,counts:['11','4','3',null,'0'],generation:i+1})));
+assert.equal(confirmed,true,'one confirmed serial session disposal');
+assert.deepEqual([requests,bypass],[4,0]);
+assert.deepEqual(readdirSync(home),[]);
+console.log('S8 Pi installed SDK serial session, requests intercepted 2, live prompts 0');

@@ -1,0 +1,2 @@
+def absent : Option (List (Task Nat)) := none
+def bad := dialog (fun _ _ => none) absent

@@ -4,6 +4,7 @@ import { openSync, closeSync, fstatSync, readSync, writeSync, write as fsWrite, 
          realpathSync, lstatSync, opendirSync, accessSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import process from 'node:process';
@@ -120,7 +121,8 @@ function dictionary(names) {
 }
 
 export function checkManifest(m) {
-  valid(m && typeof m === 'object' && Object.keys(m).length === manifestFields.length &&
+  const serial = !!m && Object.hasOwn(m,'sessionBytes');
+  valid(m && typeof m === 'object' && Object.keys(m).length === manifestFields.length + Number(serial) &&
         manifestFields.every(k => Object.hasOwn(m, k)));
   for (const k of manifestFields) {
     if (k !== 'entry' && k !== 'names' && k !== 'turns') valid(integer(m[k]));
@@ -131,6 +133,8 @@ export function checkManifest(m) {
         m.w >= 20002 + m.inputCount * (1 + m.inputBytes) + 3 * m.p && m.w <= MAX_TIME &&
         m.events <= 4096 * m.p && m.eventBytes <= m.events * MAX_TEXT &&
         m.replyBytes <= m.p * MAX_TEXT && m.eventBytes + m.replyBytes <= MAX_STORAGE);
+  if (serial) valid(m.p >= 2 && m.sessionBytes === m.p * MAX_TEXT + m.replyBytes &&
+                    m.eventBytes + m.replyBytes + m.sessionBytes <= MAX_STORAGE);
   valid(m.pages >= 1 && m.pages <= 512 && m.stack >= 6 && m.stack <= 128 &&
         m.locals > 4 && m.locals <= 8192 && m.steps >= 1 && m.steps <= 20000000 &&
         m.size >= BASE && m.size <= MAX_DATA && !(m.size & 3) &&
@@ -396,7 +400,8 @@ function preflight(m, args, caps) {
     fail('Unavailable');
   if (m.writes && caps.writes !== true) fail('Denied');
   const need = {memory:m.pages * 65536, slots:m.p, stack:m.stack, locals:m.locals,
-                steps:m.steps, events:m.events, output:m.output, storage:m.eventBytes+m.replyBytes};
+                steps:m.steps, events:m.events, output:m.output,
+                storage:m.eventBytes+m.replyBytes+(m.sessionBytes ?? 0)};
   for (const key of Object.keys(need)) {
     if (!integer(caps[key]) || need[key] > caps[key]) fail('NoCapacity');
   }
@@ -406,17 +411,21 @@ function preflight(m, args, caps) {
 
 function descriptor(mem, m, off) {
   fixed(mem, off, DESCRIPTOR, m.size);
-  const flags = word(mem, off), provider = (flags >> 8) & 255, mode = flags >>> 16;
+  const flags = word(mem,off), provider = (flags >>> 8) & 255, mode = (flags >>> 16) & 255;
+  const version = flags & 255, limit = flags >>> 24;
+  valid((version === 1 && !limit) ||
+        (version === 2 && !!m.sessionBytes && limit >= 2 && limit <= m.p));
+  const fuel = limit || 1;
   const modelPtr = word(mem, off+4);
   const turn = word(mem, off+8), reply = word(mem, off+12);
   const bytes = word(mem, off+16), count = word(mem, off+20), grace = word(mem, off+24);
-  valid((flags & 255) === 1 && provider <= 2 && mode <= m.writes &&
+  valid(provider <= 2 && mode <= m.writes &&
         (m.providers & (1 << provider)) && modelPtr >= BASE && modelPtr + 8 <= off &&
-        turn > 0 && turn + grace + count + 2 <= m.w - 20002 - m.inputCount * (1 + m.inputBytes) &&
-        reply <= MAX_TEXT && reply <= m.replyBytes && bytes <= MAX_TEXT &&
-        count <= 4096 && count <= m.events && bytes * count <= m.eventBytes);
+        turn > 0 && fuel * (turn + grace + count + 2) <= m.w - 20002 - m.inputCount * (1 + m.inputBytes) &&
+        reply <= MAX_TEXT && fuel * reply <= m.replyBytes && bytes <= MAX_TEXT &&
+        count <= 4096 && fuel * count <= m.events && fuel * bytes * count <= m.eventBytes);
   const model = readText(mem, modelPtr, off);
-  return {provider, mode, model, turn, reply, bytes, count, grace};
+  return {provider, mode, model, turn, reply, bytes, count, grace, fuel};
 }
 
 function checkDescriptors(mem, m) {
@@ -429,6 +438,7 @@ function checkDescriptors(mem, m) {
     table.set(off, d);
   }
   valid(providers === m.providers && writes === m.writes);
+  valid([...table.values()].some(d => d.fuel > 1) === !!m.sessionBytes);
   return table;
 }
 
@@ -820,6 +830,15 @@ function modelId(s) {
 const isolatedPi = new WeakMap();
 export function checkSite(d, site) {
   permitted(integer(d.provider,2) && integer(d.mode,1) && modelId(d.model));
+  if (d.fuel > 1) {
+    permitted(integer(d.fuel,64) && d.provider === 2 && !d.mode);
+    /* Both pipes have a cumulative cap. JSON can expand a control byte
+       to six bytes. Reserve the framing and all five u64 counts too. */
+    const records = d.fuel * (d.count+2);
+    if (records > MAX_FRAMES || d.fuel * (6 * MAX_TEXT+256) > WIRE_BYTES ||
+        256 * records + 6 * d.fuel * (d.reply+d.count*d.bytes) > WIRE_BYTES)
+      fail('NoCapacity');
+  }
   if (isolatedPi.has(site)) {
     permitted(isolatedPi.get(site) === d && d.provider === 2 && !d.mode);
     return;
@@ -862,12 +881,93 @@ export function remainingTime(cutoff,max,now = instant()) {
   return Math.min(max,remaining);
 }
 
+/* Cleanup has one deadline. Drain every rejection, including a late
+   open or an action still pending when the forced stop runs. */
+function releaseResources(cleanup,force,ms,confirmed,drained) {
+  let forced = false, cleanFailed = false;
+  const stopAll = () => {
+    if (forced) return;
+    forced = true;
+    for (const stop of force) void drain(stop);
+  };
+  // Cancellation and an exceptional turn do not confirm that the
+  // provider has stopped. Keep this fact even after retiring a slot.
+  const pending = (async () => {
+    while (cleanup.length) {
+      try { await cleanup.pop()(); }
+      catch { confirmed = false; cleanFailed = true; }
+    }
+    return confirmed;
+  })();
+  const retire = () => {
+    while (cleanup.length) void drain(cleanup.pop());
+    stopAll();
+    drained(false);
+  };
+  // A zero grace still lets cleanup that is already settled confirm in
+  // LIFO order. Those microtasks run before the zero-delay timer.
+  const grace = setTimeout(retire,ms);
+  pending.then(confirmed => {
+    clearTimeout(grace);
+    if (cleanFailed) stopAll();
+    drained(confirmed);
+  });
+}
+
+/* A provider callback keeps the generation that created it, including
+   asynchronous work which resumes during another prompt. */
+const piContext = new AsyncLocalStorage();
+// A repeated handle, including one returned by a late open, must not
+// acquire a second subscription or register a second disposer.
+const piSessions = new WeakSet();
+
+class SerialPi {
+  constructor(d,site) {
+    this.d = d;
+    this.site = site;
+    this.cleanup = [];
+    this.force = [];
+    this.history = [];
+    this.count = 0;
+  }
+  onClose(fn,force) {
+    if (this.closing) {
+      void drain(fn);
+      if (force) void drain(force);
+    } else {
+      this.cleanup.push(fn);
+      if (force) this.force.push(force);
+    }
+  }
+  run(io,fn) {
+    permitted(!this.closing && !this.current && !this.failed &&
+              this.d === io.d && ++this.count <= this.d.fuel);
+    this.current = io;
+    return piContext.run(io,fn);
+  }
+  end(io,success) {
+    if (this.current !== io) return;
+    this.current = null;
+    this.failed = !success;
+    this.until = instant()+this.d.grace;
+  }
+  close() {
+    if (this.closed) return this.closed;
+    this.closing = true;
+    this.history.length = 0;
+    const ms = Math.max(0,Math.floor((this.until ?? instant())-instant()));
+    this.closed = new Promise(resolve =>
+      releaseResources(this.cleanup,this.force,ms,!this.failed,resolve));
+    return this.closed;
+  }
+}
+
 /* The first terminal fixes the result before any cancellation callback.
    Keep cleanup separate from delivery so it cannot reorder race winners.
    Register every resource immediately, even after a late async open. */
-export function providerTurn(d, prompt, site, deliver) {
+export function providerTurn(d, prompt, site, deliver, owner = null) {
   const controller = new AbortController();
-  const until = Math.min(instant()+d.turn,site?.cutoff ?? Infinity);
+  const until = Math.min(instant()+d.turn,site?.cutoff ?? Infinity,owner?.turnDeadline ?? Infinity);
   const deadline = until-performance.timeOrigin;
   const cleanup = [], force = [];
   let resolve, drained, timer, ended = false, opened = false, sent = false, count = 0, steps = 0;
@@ -879,37 +979,10 @@ export function providerTurn(d, prompt, site, deliver) {
     ended = true;
     clearTimeout(timer);
     if (performance.now() >= deadline) result = providerFault('TimedOut');
+    owner?.end(io,result.tag === 0);
     resolve(result);
     if (result.tag === 1) controller.abort();
-    let forced = false, cleanFailed = false;
-    const stopAll = () => {
-      if (forced) return;
-      forced = true;
-      for (const stop of force) void drain(stop);
-    };
-    // Cancellation and an exceptional turn do not confirm that the
-    // provider has stopped. Keep this fact even after retiring a slot.
-    const pending = (async () => {
-      let confirmed = (!sent && !opened) || result.tag === 0;
-      while (cleanup.length) {
-        try { await cleanup.pop()(); }
-        catch { confirmed = false; cleanFailed = true; }
-      }
-      return confirmed;
-    })();
-    const retire = () => {
-      while (cleanup.length) void drain(cleanup.pop());
-      stopAll();
-      drained(false);
-    };
-    // A zero grace still lets cleanup that is already settled confirm in
-    // LIFO order. Those microtasks run before the zero-delay timer.
-    const grace = setTimeout(retire,d.grace);
-    pending.then(confirmed => {
-      clearTimeout(grace);
-      if (cleanFailed) stopAll();
-      drained(confirmed);
-    });
+    releaseResources(cleanup,force,d.grace,(!sent && !opened) || result.tag === 0,drained);
   }
   const reject = code => finish(providerFault(code));
   function active() {
@@ -967,7 +1040,11 @@ export function providerTurn(d, prompt, site, deliver) {
     checkSite(d,site);
     if (site.paths && !isolatedPi.has(site)) recheck(site.paths,d.mode);
     opened = true;
-    if (isolatedPi.has(site)) await piProcess(site,io);
+    if (d.fuel > 1) {
+      permitted(owner instanceof SerialPi && owner.site === site && d.provider === 2 && !d.mode);
+      await owner.run(io,() => isolatedPi.has(site) ?
+        piSerialProcess(site,io,owner) : piTurn(io,site,owner));
+    } else if (isolatedPi.has(site)) await piProcess(site,io);
     else if (d.provider === 0) await antigravity(io,site);
     else if (d.provider === 1) await codexTurn(io,site);
     else await piTurn(io,site);
@@ -1458,7 +1535,7 @@ async function* piLines(io,body) {
   replyCheck(!!io.wireCounts);
 }
 
-export function piFetch(io,request) {
+export function piFetch(io,request,owner = null) {
   let used = false;
   function reject(err) {
     const code = classify(err);
@@ -1475,6 +1552,17 @@ export function piFetch(io,request) {
       permitted(body.model === io.d.model && body.stream === true &&
                 !body.previous_response_id && (body.tools === undefined ||
                   (Array.isArray(body.tools) && !body.tools.length)));
+      if (io.d.fuel > 1) {
+        // Recheck the actual outgoing request after SDK conversion.
+        // Only local message history can supply earlier turns.
+        permitted(owner?.current === io && body.store === false &&
+                  body.conversation === undefined && body.previous_response_id === undefined &&
+                  body.instructions === undefined && body.prompt === undefined && !body.background);
+        const head = body.input?.[0];
+        if (!['developer','system'].includes(head?.role) || typeof head.content !== 'string' ||
+            head.content !== owner.session.systemPrompt) fail('LostSession');
+        verifyTurns(body.input,[...owner.history,io.prompt],1,true);
+      }
       const signal = options.signal ? AbortSignal.any([options.signal,io.signal]) : io.signal;
       let response;
       try { response = await request(endpoint,{...options,redirect:'error',signal}); }
@@ -1521,7 +1609,7 @@ function piOptions(d, site) {
 
 /* A fixed built-in model on an isolated runtime. Limit the model call
    itself, independently of the session's automatic retry settings. */
-export async function openPiSession(io, site) {
+export async function openPiSession(io, site, owner = null) {
   const {d} = io, opts = piOptions(d,site);
   const {resourceLoader:loader,settingsManager:settings} = opts;
   // The default store creates auth.json even on an availability check.
@@ -1534,7 +1622,7 @@ export async function openPiSession(io, site) {
   const runtime = await site.sdk.ModelRuntime.create({
     credentials,modelsPath:null,allowModelNetwork:false,signal:io.signal
   });
-  if (typeof runtime.dispose === 'function') io.onClose(() => runtime.dispose());
+  if (typeof runtime.dispose === 'function') (owner ?? io).onClose(() => runtime.dispose());
   io.alive();
   const model = runtime.getAvailableSnapshot().find(m => m.provider === 'openai' && m.id === d.model);
   if (!model || !runtime.hasConfiguredAuth(model.provider)) fail('Unavailable');
@@ -1546,28 +1634,44 @@ export async function openPiSession(io, site) {
             !loader.getAgentsFiles().agentsFiles.length &&
             settings.getProviderRetrySettings().maxRetries === 0 &&
             settings.getCacheWarmingMode() === 'off');
-  let requested = false;
   const modelRuntime = new Proxy(runtime,{
     get(target,key) {
       if (key === 'streamSimple') return (selected,context,options) => {
-        io.alive();
-        if (!io.started?.() || requested || selected?.id !== d.model ||
+        const turn = owner ? piContext.getStore() : io;
+        if (owner) permitted(!!turn && owner.current === turn);
+        turn.alive();
+        if (!turn.started?.() || turn.requested || selected?.id !== d.model ||
             selected.provider !== model.provider ||
             selected.api !== 'openai-responses' || selected.baseUrl !== model.baseUrl ||
             options?.maxRetries !== 0 || context?.tools?.length) {
-          io.reject?.('Denied');
+          turn.reject?.('Denied');
           fail('Denied');
         }
-        requested = true;
+        if (owner) {
+          try {
+            const messages = context?.messages;
+            const expected = [...owner.history,turn.prompt];
+            const offset = verifyControl(owner,owner.session.messages,true);
+            verifyTurns(owner.session.messages,expected,offset);
+            if (verifyControl(owner,messages,false) !== offset) fail('LostSession');
+            verifyTurns(messages,expected,offset);
+          } catch (e) {
+            turn.reject(classify(e));
+            throw e;
+          }
+        }
+        turn.requested = true;
         return target.streamSimple(selected,context,site.request ?
-          {...options,fetch:piFetch(io,site.request)} : options);
+          {...options,fetch:piFetch(turn,site.request,owner)} : options);
       };
       const value = Reflect.get(target,key,target);
       return typeof value === 'function' ? value.bind(target) : value;
     }
   });
   const {session} = await site.sdk.createAgentSession({...opts,modelRuntime,model});
-  io.onClose(() => session.dispose());
+  permitted(object(session) && !piSessions.has(session));
+  piSessions.add(session);
+  (owner ?? io).onClose(() => session.dispose());
   io.alive();
   permitted(session.model?.id === model.id && session.model.provider === model.provider &&
             !session.getActiveToolNames().length && !session.messages.length &&
@@ -1575,11 +1679,67 @@ export async function openPiSession(io, site) {
   return session;
 }
 
-async function piTurn(io, site) {
-  const session = await openPiSession(io,site);
+function verifyHistory(owner) {
+  const {session,d,history} = owner;
+  permitted(session.isIdle === true && session.model?.id === d.model && session.model.provider === 'openai' &&
+            !session.getActiveToolNames().length && session.autoRetryEnabled === false &&
+            session.autoCompactionEnabled === false);
+  verifyTurns(session.messages,history,verifyControl(owner,session.messages,false));
+}
+
+/* Pi copies its system record into the model context. Pin its contents
+   from the private session exactly once, before the first dispatch. */
+function verifyControl(owner,messages,initial) {
+  if (!Array.isArray(messages)) fail('LostSession');
+  const offset = Number(messages[0]?.role === 'system');
+  if (offset) {
+    const {session} = owner, head = messages[0];
+    permitted(head.content === '' && object(head.sections) &&
+              !head.toolsAdded?.length && !head.toolsRemoved?.length &&
+              session.systemPrompt?.includes('Answer the given prompt. No tools.'));
+    const digest = createHash('sha384').update(checkedBytes(
+      JSON.stringify([head.sections,session.systemPrompt]),MAX_TEXT)).digest('hex');
+    if (initial && owner.count === 1 && owner.control === undefined) owner.control = digest;
+    if (digest !== owner.control) fail('LostSession');
+  } else if (owner.control !== undefined) fail('LostSession');
+  return offset;
+}
+
+function verifyTurns(messages,history,offset,wire = false) {
+  if (!Array.isArray(messages) || messages.length !== history.length + offset) fail('LostSession');
+  for (let i = 0; i < history.length; ++i) {
+    const m = messages[i+offset];
+    if (m?.role !== (i % 2 ? 'assistant' : 'user')) fail('LostSession');
+    if (wire && ((m.type !== undefined && m.type !== 'message') ||
+                 (i % 2 && m.status !== 'completed'))) fail('LostSession');
+    const kind = wire ? (i % 2 ? 'output_text' : 'input_text') : 'text';
+    const parts = !wire && typeof m.content === 'string' ? [{type:'text',text:m.content}] : m.content;
+    if (!Array.isArray(parts) || parts.length > MAX_FRAMES) fail('LostSession');
+    let at = 0;
+    for (const part of parts) {
+      if (part?.type !== kind || typeof part.text !== 'string' ||
+          !history[i].startsWith(part.text,at)) fail('LostSession');
+      at += part.text.length;
+    }
+    if (at !== history[i].length) fail('LostSession');
+  }
+}
+
+async function piTurn(io, site, owner = null) {
+  if (owner && owner.count > 1 && !owner.session) fail('LostSession');
+  const session = owner?.session ?? await openPiSession(io,site,owner);
+  io.alive();
+  if (owner) {
+    owner.session = session;
+    verifyHistory(owner);
+  }
   const reader = new DeltaReader(io);
   let final, total, ended = false;
-  const off = session.subscribe(event => io.callback(() => {
+  const off = session.subscribe(event => {
+    if (owner && piContext.getStore() !== io) return;
+    io.callback(() => onEvent(event));
+  });
+  function onEvent(event) {
     if (ended) return;
     replyCheck(typeof event?.type === 'string');
     switch (event.type) {
@@ -1619,8 +1779,14 @@ async function piTurn(io, site) {
     case 'agent_end': ended = true; break;
     default: break;
     }
-  }));
-  io.onClose(off);
+  }
+  let detached = false;
+  function detach() {
+    if (detached) return;
+    detached = true;
+    return off();
+  }
+  io.onClose(detach);
   io.onCancel(() => session.abort());
   io.start();
   await session.prompt(io.prompt,{expandPromptTemplates:false});
@@ -1640,12 +1806,20 @@ async function piTurn(io, site) {
   }
   replyCheck(found);
   if (site.request) replyCheck(!!io.wireCounts);
+  if (owner) {
+    permitted(io.requested === true);
+    try { await detach(); } catch { fail('LostSession'); }
+    io.alive();
+    owner.history.push(io.prompt,text(out.subarray(0,n)));
+    verifyHistory(owner);
+  }
   io.reply(out.subarray(0,n),io.wireCounts ?? total);
 }
 
 /* Production has one resolver. No flags, environment values or workflow
    bytes can assert an ACP policy, install a connector or select a binary. */
-const PREFLIGHT_CODES = ['Denied','UnaccountedWork','UnsupportedHost','UnsupportedDeadline','Expired'];
+const PREFLIGHT_CODES = ['Denied','UnaccountedWork','UnsupportedHost','UnsupportedDeadline','Expired',
+                         'NoCapacity'];
 const PROBE_MS = 15000;
 
 function checkLiveHost() {
@@ -1871,6 +2045,7 @@ async function liveSite(live,d,offset) {
     if (d.provider === 2) {
       permitted(!d.mode);
       isolatedPi.set(site,d);
+      checkSite(d,site);
       await piProcess(site,null);
     } else {
       recheck(paths,d.mode);
@@ -1925,7 +2100,7 @@ function childSite(image,encoded,provider) {
   preflight(image.manifest,[],environment());
   const d = imageDescriptors(image).get(t.offset);
   permitted(d && d.provider === provider && modelId(d.model));
-  permitted(integer(t.remaining,t.probe ? PROBE_MS : d.turn));
+  permitted(integer(t.remaining,t.probe ? PROBE_MS : sessionWindow(d)));
   const until = instant()+t.remaining;
   remainingTime(until,d.turn);
   recheck(t.paths,d.mode);
@@ -1999,13 +2174,15 @@ async function codexChild(image,argv) {
   return 0;
 }
 
-/* Pi runs in a separate process with no inherited home or extension
-   search path. First construct and dispose a session without a prompt.
-   Each granted turn starts a fresh process under the same read policy. */
-async function piProcess(site,io) {
+function sessionWindow(d) {
+  return d.fuel > 1 ? d.fuel * (d.turn+d.grace+d.count+2) : d.turn;
+}
+
+/* One sandboxed process for a single ask or for an entire serial site.
+   A separate probe constructs and disposes a session without a prompt. */
+function launchPi(site,io,until) {
   const d = isolatedPi.get(site), {paths} = site;
   const runtime = realpathSync(isDeno ? '/opt/homebrew/bin/deno' : '/opt/homebrew/bin/node');
-  const until = io ? io.until : Math.min(instant()+PROBE_MS,site.cutoff);
   const env = {...cleanEnv(paths),PI_OFFLINE:'1',DENO_NO_UPDATE_CHECK:'1',
                PARLEY_PI:ticket(site,!io,until)};
   try { env.OPENAI_API_KEY = apiKey('OPENAI_API_KEY'); }
@@ -2021,8 +2198,14 @@ async function piProcess(site,io) {
   const args = [...flags,paths.self.path,'--live',String(site.cap),site.root,paths.sdk.path,'--pi-child'];
   // A granted turn delivers its terminal first and may then close the
   // session within the cleanup grace. The exit status confirms cleanup.
-  const watchdog = io ? Math.min(site.cutoff ?? Infinity,until+d.grace) : until;
-  const p = childProcess(paths,d,runtime,args,env,watchdog,!io);
+  const watchdog = io && d.fuel === 1 ? Math.min(site.cutoff,until+d.grace) : until;
+  return childProcess(paths,d,runtime,args,env,watchdog,!io);
+}
+
+async function piProcess(site,io) {
+  const d = isolatedPi.get(site);
+  const until = io ? io.until : Math.min(instant()+PROBE_MS,site.cutoff);
+  const p = launchPi(site,io,until);
   const frames = readFrames(p.child.stdout);
   let terminal;
   try {
@@ -2076,8 +2259,137 @@ async function piProcess(site,io) {
   } finally { if (!io) { p.detachStdout(); p.forceKill(); } }
 }
 
+/* One request in flight. Require a fresh acknowledgement before sending
+   any prompt. A late terminal cannot grant or satisfy a new request. */
+export function piLink(d,p) {
+  const frames = readFrames(p.child.stdout);
+  let generation = 0, busy = false, closed = false, stopped = false;
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    p.detachStdout();
+    p.forceKill();
+  }
+  async function send(message) {
+    if (closed || stopped || p.child.stdin.destroyed) fail('LostSession');
+    const buf = JSON.stringify(message)+'\n';
+    await new Promise((resolve,reject) => {
+      p.child.stdin.write(buf,e => e ? reject(new Refusal('LostSession')) : resolve());
+    });
+  }
+  async function take() {
+    const {value,done} = await frames.next();
+    if (done) fail('LostSession');
+    replyCheck(value.generation === generation);
+    return value;
+  }
+  async function turn(io) {
+    if (closed || stopped || busy || generation >= d.fuel) fail('LostSession');
+    busy = true;
+    ++generation;
+    io.onCancel(stop);
+    try {
+      await send({type:'begin',generation,remaining:remainingTime(io.until,d.turn)});
+      const greeting = await take();
+      if (greeting.type === 'R' && greeting.tag === 1)
+        fail(faultName(greeting.fault,greeting.reason));
+      replyCheck(greeting.type === 'ready');
+      io.alive();
+      p.check();
+      const remaining = remainingTime(io.until,d.turn);
+      io.start();
+      await send({type:'prompt',generation,prompt:io.prompt,remaining});
+      for (;;) {
+        const point = processPoint(d,await take());
+        if (point.type === 'E') io.notice(point);
+        else {
+          if (point.tag === 1) fail(faultName(point.fault,point.reason));
+          p.check();
+          io.reply(point.bytes,point.counts);
+          return;
+        }
+      }
+    } catch (e) {
+      stop();
+      throw e;
+    } finally { busy = false; }
+  }
+  async function close() {
+    if (closed) return;
+    closed = true;
+    p.child.stdin.end();
+    if (!stopped) replyCheck((await frames.next()).done);
+    const status = await p.exit;
+    if (!stopped) {
+      p.check();
+      permitted(status === 0);
+    }
+  }
+  return {turn,close,stop};
+}
+
+function piSerialProcess(site,io,owner) {
+  if (!owner.link) {
+    if (owner.count !== 1) fail('LostSession');
+    const until = Math.min(site.cutoff,instant()+sessionWindow(io.d));
+    const p = launchPi(site,io,until);
+    owner.link = piLink(io.d,p);
+    owner.onClose(owner.link.close,owner.link.stop);
+  }
+  return owner.link.turn(io);
+}
+
+export async function piDialogChild(d,site,stream,send) {
+  checkSite(d,site);
+  permitted(d.provider === 2 && !d.mode && d.fuel > 1);
+  const frames = readFrames(stream);
+  const owner = new SerialPi(d,site);
+  let task, confirmed = true;
+  try {
+    for (let generation = 1; generation <= d.fuel; ++generation) {
+      const {value:request,done} = await frames.next();
+      if (done && generation > 1) break;
+      replyCheck(request?.type === 'begin' && request.generation === generation &&
+                 integer(request.remaining,d.turn) && request.remaining > 0);
+      // The two processes may have different time origins. Never move
+      // the local cutoff later after waiting for the prompt frame.
+      owner.turnDeadline = Math.min(instant()+request.remaining,site.cutoff ?? Infinity);
+      remainingTime(owner.turnDeadline,d.turn);
+      await send({type:'ready',generation});
+      const {value:body} = await frames.next();
+      replyCheck(body?.type === 'prompt' && body.generation === generation &&
+                 integer(body.remaining,request.remaining) && body.remaining > 0);
+      owner.turnDeadline = Math.min(owner.turnDeadline,instant()+body.remaining);
+      checkedBytes(body.prompt,MAX_TEXT);
+      replyCheck(typeof body.prompt === 'string');
+      remainingTime(owner.turnDeadline,d.turn);
+      let writing = Promise.resolve();
+      function emit(point) {
+        const frame = {...encodePoint(point),generation};
+        writing = writing.then(() => send(frame));
+        writing.catch(() => task?.cancel());
+      }
+      task = providerTurn(d,body.prompt,site,emit,owner);
+      const terminal = await task.done;
+      emit(terminal);
+      await writing;
+      confirmed = await task.closed;
+      task = null;
+      if (!confirmed || terminal.tag) break;
+    }
+  } finally {
+    if (task) {
+      task.cancel();
+      await task.closed;
+    }
+    confirmed = await owner.close() && confirmed;
+  }
+  return confirmed;
+}
+
 async function piChild(image,argv) {
   let watch, limitTimer, isProbe = false, pendingOut = Promise.resolve();
+  let generation = 0;
   const emit = point => (pendingOut = pendingOut.then(() => frameWriteAsync(point)));
   const exitNow = () => {
     clearInterval(watch);
@@ -2090,11 +2402,13 @@ async function piChild(image,argv) {
     try { isProbe = JSON.parse(process.env.PARLEY_PI).probe === true; } catch {}
     const {paths,d,probe,cap,until,parent} = childSite(image,process.env.PARLEY_PI,2);
     isProbe = probe;
+    if (!probe && d.fuel > 1) generation = 1;
     permitted(process.env.PI_OFFLINE === '1');
     // Exit if the launcher dies. Its own cleanup can no longer run.
     watch = setInterval(() => { if (process.ppid !== parent) exitNow(); },25);
     watch.unref?.();
-    const hardLimit = until + Math.max(d.grace,500);
+    // The serial window already contains all cleanup allowances.
+    const hardLimit = generation ? until : until + Math.max(d.grace,500);
     limitTimer = setTimeout(exitNow,Math.max(0,Math.floor(hardLimit-instant())));
     limitTimer.unref?.();
     permitted(!d.mode && argv.length === 5 && argv[1] === String(cap) &&
@@ -2104,6 +2418,15 @@ async function piChild(image,argv) {
     const site = {...await installedProvider(2,paths.sdk.path),paths,root:paths.root.path,request,
       home:paths.home.path,sandbox:0,retries:0,extraPrompts:0,cutoff:until};
     checkSite(d,site);
+    if (!probe && d.fuel > 1) {
+      apiKey('OPENAI_API_KEY');
+      const ok = await piDialogChild(d,site,process.stdin,point => {
+        if (point.type === 'R') generation = point.generation+1;
+        return emit(point);
+      });
+      await pendingOut;
+      process.exit(ok ? 0 : 1);
+    }
     const data = await inputBytes(process.stdin,probe ? 0 : MAX_TEXT);
     if (probe) {
       const ac = new AbortController();
@@ -2135,7 +2458,10 @@ async function piChild(image,argv) {
     const code = classify(e);
     if (isProbe && ['UnsupportedHost','UnsupportedDeadline','UnaccountedWork','Expired'].includes(code))
       await emit({type:'P',preflight:code}).catch(() => {});
-    else await emit(providerFault(code)).catch(() => {});
+    else {
+      const fault = providerFault(code);
+      await emit(generation ? {...fault,generation} : fault).catch(() => {});
+    }
   } finally {
     clearInterval(watch);
     clearTimeout(limitTimer);
@@ -2193,7 +2519,7 @@ class ProviderQueue {
     return site;
   }
 
-  start(lease,d,prompt) {
+  start(lease,d,prompt,session) {
     const site = this.checkStart(d,this.job.started);
     const entry = {mode:d.mode};
     this.running.set(lease,entry);
@@ -2204,7 +2530,8 @@ class ProviderQueue {
         notify(providerFault('Denied'));
         return;
       }
-      const task = providerTurn(d,prompt,site,notify);
+      if (d.fuel > 1 && session.count === 1) session.provider = new SerialPi(d,site);
+      const task = providerTurn(d,prompt,site,notify,session.provider);
       entry.task = task;
       task.done.then(notify,() => notify(providerFault('Transport'))).catch(() => {
         this.job.error ??= new Refusal('AdapterFailure');
@@ -2246,6 +2573,11 @@ class ProviderQueue {
     const entry = this.running.get(lease);
     this.running.delete(lease);
     if (!entry?.task) return;
+    this.track(entry);
+    if (stop) entry.task.cancel();
+  }
+
+  track(entry) {
     this.retiring.add(entry);
     const remove = confirmed => {
       if (!confirmed) {
@@ -2255,7 +2587,10 @@ class ProviderQueue {
       this.retiring.delete(entry);
     };
     entry.task.closed.then(remove,() => remove(false));
-    if (stop) entry.task.cancel();
+  }
+
+  closeSession(session) {
+    if (session.provider) this.track({mode:session.d.mode,task:{closed:session.provider.close()}});
   }
 
   async settle() {
@@ -2271,6 +2606,10 @@ export async function prepareProviders(image,args,cap,resolve,caps = environment
   const inputs = preflight(m,args,caps);
   const job = new Execution(image,null,inputs);
   const queue = new ProviderQueue(job,cap);
+  /* ACP lacks policy evidence and the Codex relay is ephemeral. Check
+     the whole image before resolving even an earlier one-shot site. */
+  for (const d of job.table.values())
+    if (d.fuel > 1) permitted(d.provider === 2 && !d.mode);
   /* Check every reachable site, including later continuations, before
      telling the supervisor that any prompt can be issued. */
   for (const [offset,d] of job.table) {
@@ -2288,6 +2627,8 @@ export async function prepareProviders(image,args,cap,resolve,caps = environment
    adapter never enters the instance. Only wait can suspend Wasm. */
 class Execution {
   #offer = null;
+  #sessions = new Map();
+  #next = null;
 
   constructor(image, turns, args) {
     this.m = image.manifest;
@@ -2295,6 +2636,7 @@ class Execution {
     this.turns = turns;
     this.started = this.events = this.terminals = this.cancelled = this.live = 0;
     this.usedEvents = this.usedReplies = this.usedBytes = 0;
+    this.opened = this.closed = this.reused = this.sessionBytes = 0;
     this.now = this.finished = this.stamp = this.settled = this.inputCost = 0;
     this.used = this.active = false;
     this.preview = '';
@@ -2390,10 +2732,30 @@ class Execution {
     }
   }
 
+  /* A successful terminal makes one private successor possible. The
+     generated continuation must request it at the same site before
+     any other site, scheduling decision or exit. A retired site can
+     never open again, even if its provider and prompt match. */
+  #close(session) {
+    if (!session || session.closed) return;
+    session.closed = true;
+    ++this.closed;
+    this.providers?.closeSession(session);
+  }
+
+  #finishPending() {
+    const prior = this.#next;
+    this.#next = null;
+    this.#close(prior);
+  }
+
   start(off, len, ptr) {
     if (!this.active || this.error || !this.#claim('start', off, len, ptr) ||
         len !== DESCRIPTOR || !this.table.has(off)) return -1;
     const m = this.m, mem = this.mem, d = this.table.get(off);
+    if (this.#next?.d !== d) this.#finishPending();
+    const prior = this.#sessions.get(d);
+    if (prior && (prior !== this.#next || prior.closed || prior.count >= d.fuel)) return -1;
     const end = m.heap + m.arena;
     let prompt;
     try {
@@ -2415,9 +2777,21 @@ class Execution {
     const slot = this.slots[index];
     if (slot.generation >= m.p) return -1;
     if (this.providers) this.providers.checkStart(d,this.started+1);
+    if (d.fuel > 1) {
+      this.sessionBytes += MAX_TEXT + d.reply;
+      if (this.sessionBytes > m.sessionBytes) return -1;
+    }
+    const session = prior ?? {d,count:0,closed:false};
+    if (prior) ++this.reused;
+    else {
+      this.#sessions.set(d,session);
+      ++this.opened;
+    }
+    this.#next = null;
+    ++session.count;
     const lease = (++slot.generation) * 256 + index + 1;
     turn.used = true;
-    Object.assign(slot, {lease, turn, d, start:this.now, at:0, ready:false, failed:false,
+    Object.assign(slot, {lease, turn, d, session, start:this.now, at:0, ready:false, failed:false,
                          used:0, queued:0,
                          preview:this.provisional.subarray(this.usedBytes, this.usedBytes+bytes)});
     ++this.started;
@@ -2426,7 +2800,7 @@ class Execution {
     this.usedReplies += d.reply;
     this.usedBytes += bytes;
     if (this.providers) {
-      this.providers.start(lease,d,prompt);
+      this.providers.start(lease,d,prompt,session);
       return lease;
     }
     /* Attach the rejection handler in this turn, before a loser can
@@ -2442,6 +2816,7 @@ class Execution {
 
   async wait() {
     if (!this.active || !this.#claim('wait') || this.chosen || !this.live) return -1;
+    this.#finishPending();
     if (this.providers) {
       this.chosen = await this.providers.next();
       this.now = Math.ceil(performance.now()-this.epoch);
@@ -2482,7 +2857,7 @@ class Execution {
   }
 
 
-  retire(s, stop) {
+  retire(s, stop, success = false) {
     const grace = stop ? Math.min(s.d.grace, s.turn.cleanup) : 0;
     const settled = this.now + grace;
     const lease = s.lease;
@@ -2490,6 +2865,9 @@ class Execution {
     s.lease = 0;
     --this.live;
     this.providers?.retire(lease,stop);
+    if (success && s.session.count < s.d.fuel) this.#next = s.session;
+    else this.#close(s.session);
+    s.session = null;
     if (settled > this.m.w) fail('AdapterFailure');
     this.settled = Math.max(this.settled, settled);
   }
@@ -2511,7 +2889,7 @@ class Execution {
       this.stamp = s.turn.id;
       this.preview = text(s.preview.subarray(0, s.used));
       ++this.terminals;
-      this.retire(s, stop);
+      this.retire(s, stop, point.tag === 0);
     } else {
       if (point.tag !== 2) {
         if (point.tag === 1) s.used = 0;
@@ -2531,6 +2909,7 @@ class Execution {
       return 0;
     }
     if (!this.#claim('cancel', lease)) return -1;
+    this.#finishPending();
     const slot = this.owner(lease);
     if (!this.active || !slot) return -1;
     this.stop(slot);
@@ -2544,6 +2923,7 @@ class Execution {
   }
 
   result(ptr) {
+    this.#finishPending();
     const m = this.m, mem = this.mem, end = m.heap + m.arena;
     fixed(mem, ptr, 12, end);
     record(ptr >= m.heap && !word(mem, ptr));
@@ -2556,7 +2936,8 @@ class Execution {
     record(written.read === output.length);
     const charged = this.providers ? Math.ceil(performance.now()-this.epoch) :
       this.settled + 2 + this.inputCost + 2 * this.started + this.events + Math.ceil(m.steps / 1000);
-    record(charged <= m.w && !this.live && this.terminals + this.cancelled === this.started);
+    record(charged <= m.w && !this.live && this.opened === this.closed &&
+           this.terminals + this.cancelled === this.started);
     return {status, output, charged, started:this.started, events:this.events,
             terminals:this.terminals, cancelled:this.cancelled, preview:this.preview,
             finished:this.finished, stamp:this.stamp, settled:this.settled};
@@ -2566,7 +2947,7 @@ class Execution {
     if (this.used) fail('Reentry');
     this.used = this.active = true;
     if (this.providers) this.epoch = performance.now();
-    let first = null;
+    let first = null, result;
     try {
       const ptr = await this.enter();
       if (ptr < 0 || this.error) {
@@ -2574,7 +2955,7 @@ class Execution {
             ['MockWorld','Denied','UnaccountedWork'].includes(this.error.code)) throw this.error;
         fail('AdapterFailure');
       }
-      return this.result(ptr);
+      result = this.result(ptr);
     } catch (err) {
       first = err instanceof Refusal ? err : new Refusal('AdapterFailure');
       throw first;
@@ -2595,12 +2976,24 @@ class Execution {
           }
         }
       }
+      for (const session of this.#sessions.values()) {
+        try { this.#close(session); }
+        catch { teardown ??= new Refusal('AdapterFailure'); }
+      }
+      this.#next = null;
       if (this.providers) {
         try { await this.providers.settle(); }
         catch { teardown ??= new Refusal('AdapterFailure'); }
       }
       if (!first && teardown) throw teardown;
     }
+    // A terminal fixes the answer before cleanup. The elapsed time
+    // charged to the host also includes every pending session close.
+    if (this.providers) {
+      result.charged = Math.ceil(performance.now()-this.epoch);
+      if (result.charged > this.m.w) fail('Expired');
+    }
+    return result;
   }
 }
 

@@ -1,0 +1,12 @@
+-- Each iteration folds the preceding accumulator, then doubles it.
+def a := Pi "p" ReadOnly
+def p := prompt "x"
+def cap := limits (millis 5) (bytes 8) (bytes 4) 1 (millis 1)
+def d := dialog (fun s _ => some (pair p s)) unit
+def duplicate : Reply -> List Reply -> List Reply := fun r xs => cons r (cons r xs)
+def grow : Reply -> List Reply -> List Reply := fun r xs => fold duplicate [r] xs
+def empty : List Reply := []
+def view : List Reply -> Exit := fun xs =>
+  exit (fold (fun r _ => text r) "" (fold grow empty xs)) Success
+def bad := entry (inputLimits 0 (bytes 0)) (fun _ =>
+  map (fun rs => fold view (fun _ => exit "" HandledFailure) rs) (converse a p cap 4 d))

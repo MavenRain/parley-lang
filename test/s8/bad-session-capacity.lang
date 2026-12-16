@@ -1,0 +1,6 @@
+-- Slots and terminals fit in 512 MiB. Keeping the session would exceed it.
+def a := Pi "p" ReadOnly
+def q := prompt "a"
+def l := limits (millis 10) (bytes 1) (bytes 4095) 4096 (millis 3)
+def d := dialog (fun s _ => some (pair q s)) unit
+def bad := converse a q l 32 d

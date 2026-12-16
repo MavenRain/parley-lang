@@ -11,17 +11,17 @@ static const char *const dependents_sql =
   " UNION SELECT l.owner FROM link l JOIN dep ON l.target=dep.id)"
   " SELECT n.name,n.key FROM name n JOIN dep ON n.id=dep.id ORDER BY n.name";
 
-static void row(const char *name, const Key *key, const char *type) {
-  fputs("{\"name\":", stdout);
-  db_json(stdout, name);
-  fputs(",\"key\":\"", stdout);
-  db_hex(stdout, key);
-  fputc('"', stdout);
+static void row(FILE *out, const char *name, const Key *key, const char *type) {
+  fputs("{\"name\":", out);
+  db_json(out, name);
+  fputs(",\"key\":\"", out);
+  db_hex(out, key);
+  fputc('"', out);
   if (type) {
-    fputs(",\"type\":", stdout);
-    db_json(stdout, type);
+    fputs(",\"type\":", out);
+    db_json(out, type);
   }
-  puts("}");
+  fputs("}\n", out);
 }
 
 static int query_edges(Store *s, const char *verb, Node *n) {
@@ -38,7 +38,7 @@ static int query_edges(Store *s, const char *verb, Node *n) {
       db_error(s, "DB_CORRUPT", "missing graph edge");
       break;
     }
-    row(name, &k, NULL);
+    row(s->out, name, &k, NULL);
     rc = sqlite3_step(st);
   }
   return sql_done(s, st, rc, "read edges");
@@ -113,7 +113,7 @@ static int find_type(Store *s, const char *arg) {
     Node *n = &s->nodes[id - 1];
     const Value *candidate = binding_type(s, n);
     if (!candidate) break;
-    if (conv_values(&s->m, 0, type, candidate)) row(n->name, &n->key, NULL);
+    if (conv_values(&s->m, 0, type, candidate)) row(s->out, n->name, &n->key, NULL);
     if (s->diag.set) break;
   }
   return sql_done(s, st, rc, "signature query");
@@ -146,7 +146,7 @@ int db_query(Store *s, const char *verb, const char *arg) {
       return db_error(s, "DB_LIMIT", "signature exceeds printer limit");
     cap <<= 1;
   }
-  row(n->name, &n->key, buf);
+  row(s->out, n->name, &n->key, buf);
   return 1;
 }
 

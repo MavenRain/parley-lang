@@ -8,6 +8,7 @@
 typedef struct {
   const Value *result;
   uint32_t started, terminals, cancelled, events;
+  uint32_t opened, closed, steps, reused;
   uint32_t finished, stamp, settled, charged_ms;
   TextSpan preview;
 } MockReport;

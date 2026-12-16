@@ -1,0 +1,3 @@
+def halted := dialog (fun _ _ => none) unit
+def stuck : Dialog := hcomp Dialog i0 (fun (i : I) => []) halted
+def bad := step stuck (reply "reply" (counts none none none none none))

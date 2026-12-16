@@ -217,21 +217,43 @@ typedef struct {
   size_t used, capacity;
 } TurnStream;
 
+/* One finite owner per running description. All state stays on this
+   job. The stream itself is retired before a successor can start. */
+typedef struct {
+  const Value *transition, *state;
+  const Value *replies[TASK_PROMPTS_MAX], *summaries[TASK_PROMPTS_MAX];
+  uint32_t count, fuel;
+} Conversation;
+
 struct Job {
   Job *parent, *left, *right;
   const Value *task, *result;
   TurnStream *turn;
+  Conversation *dialog;
+  int open;
   uint32_t time, stamp, seq;
   unsigned depth;
 };
 
-static int begin_turn(Runner *r, Job *j) {
+static void release_session(Runner *r, Job *j) {
+  if (j->open) {
+    ++r->report->closed;
+    j->open = 0;
+  }
+}
+
+static int begin_turn(Runner *r, Job *j, const Value *prompt) {
   Machine *m = r->m;
   const Value *const *args = j->task->args;
   TurnLimits l;
   if (!turn_limits(m, args[2], &l)) return 0;
   const TaskBudget *b = r->budget;
   uint32_t bytes = l.events * l.event_bytes;
+  /* P and the cumulative reply cap bound all retained text. Check the
+     corresponding reservation before the first serial prompt. */
+  if (j->dialog && j->dialog->fuel > 1 &&
+      b->session_bytes != (uint64_t)b->prompts * TEXT_BYTES_MAX + b->reply_bytes)
+    return exceeded(r, "missing session history reservation");
   if (r->report->started >= b->prompts || l.events > b->events - r->held_events ||
       bytes > b->event_bytes - r->held_bytes || l.reply_bytes > b->reply_bytes - r->held_replies ||
       l.turn_ms > b->wall_ms - j->time)
@@ -242,7 +264,7 @@ static int begin_turn(Runner *r, Job *j) {
   for (uint32_t i = 0; i < r->count; ++i) {
     Occurrence *p = &r->turns[i];
     if (!p->issued && conv_values(m, 0, args[0], p->agent) &&
-        conv_values(m, 0, args[1], p->prompt)) {
+        conv_values(m, 0, prompt, p->prompt)) {
       o = p;
       break;
     }
@@ -253,12 +275,17 @@ static int begin_turn(Runner *r, Job *j) {
   s->occurrence = o;
   s->cursor = o->first;
   s->limits = l;
-  s->state = args[3];
+  if (j->task->op != OP_CONVERSE) s->state = args[j->dialog ? 5 : 3];
   s->start = j->time;
   s->remaining = l.events;
   s->capacity = bytes;
   if (bytes && !(s->preview = alloc(r, bytes))) return 0;
   j->turn = s;
+  if (j->open) ++r->report->reused;
+  else {
+    ++r->report->opened;
+    j->open = 1;
+  }
   o->issued = 1;
   o->active = j;
   r->held_events += l.events;
@@ -297,6 +324,43 @@ static const Value *observe(Runner *r, const Value *fn, const Value *state, cons
   return step ? apply_value(r->m, step, item) : NULL;
 }
 
+static const Value *ordered(Machine *m, const Value *const *items, uint32_t n) {
+  const Value *list = val_make(m, OP_NIL, 0, 0, NULL, NULL, NULL);
+  while (list && n) list = val_make(m, OP_CONS, 0, 2, items[--n], list, NULL);
+  return list;
+}
+
+static int finish_dialog(Runner *r, Job *j, const Value *summary, const Value *end) {
+  Machine *m = r->m;
+  Conversation *d = j->dialog;
+  int keep = j->task->op == OP_WATCH_DIALOG;
+  if (d->count >= d->fuel || (keep && !summary)) return 0;
+  if (keep) d->summaries[d->count] = summary;
+  const Value *error = NULL;
+  if (end->inst == m->families[r->result->inst].first_ctor) {
+    const Value *reply = end->args[2];
+    d->replies[d->count++] = reply;
+    if (d->count < d->fuel) {
+      ++r->report->steps;
+      const Value *next = observe(r, d->transition, d->state, reply);
+      if (val_is(next, OP_SOME) && val_is(next->args[0], OP_PAIR)) {
+        d->state = next->args[0]->args[1];
+        return begin_turn(r, j, next->args[0]->args[0]);
+      }
+      if (!val_is(next, OP_NONE)) return exceeded(r, "expected a concrete dialog step");
+    }
+  } else {
+    error = end->args[2];
+    ++d->count;
+  }
+  release_session(r, j);
+  const Value *replies = error ? NULL : ordered(m, d->replies, d->count);
+  j->result = dialog_result(m, replies, error);
+  if (keep) j->result = val_make(m, OP_PAIR, 0, 2, j->result,
+                                 ordered(m, d->summaries, d->count), NULL);
+  return j->result != NULL;
+}
+
 /* Event payloads cost their UTF-8 length or the two bounded Tool tags.
    The terminal is measured against its own reply cap. A refusal to
    accept a notice consumes no observer step and yields Over exactly once. */
@@ -327,7 +391,8 @@ static int advance(Runner *r, Job *j) {
         s->used += bytes;
       }
       ++r->report->events;
-      s->state = observe(r, j->task->args[4], s->state, e);
+      if (j->task->op == OP_CONVERSE) return 1;
+      s->state = observe(r, j->task->args[j->dialog ? 6 : 4], s->state, e);
       return s->state != NULL;
     }
   } else {
@@ -349,10 +414,17 @@ static int advance(Runner *r, Job *j) {
   ++r->report->terminals;
   r->report->preview.data = s->preview;
   r->report->preview.len = s->used;
-  j->result = observe(r, j->task->args[5], s->state, end);
+  j->turn = NULL;
   j->time = now;
   j->stamp = s->occurrence->id;
   j->seq = ++r->seq;
+  if (j->dialog) {
+    const Value *summary = j->task->op == OP_WATCH_DIALOG ?
+                           observe(r, j->task->args[7], s->state, end) : NULL;
+    return finish_dialog(r, j, summary, end);
+  }
+  release_session(r, j);
+  j->result = observe(r, j->task->args[5], s->state, end);
   return j->result != NULL;
 }
 
@@ -439,6 +511,7 @@ static int cancel(Runner *r, Job *j, uint32_t at) {
   if (!j || j->result) return 1;
   if (j->turn) {
     ++r->report->cancelled;
+    release_session(r, j);
     return close_turn(r, j->turn, at, 1);
   }
   return cancel(r, j->left, at) && cancel(r, j->right, at);
@@ -506,7 +579,20 @@ static Job *start(Runner *r, Job *parent, const Value *task, uint32_t at, uint32
     j->result = task->args[1];
     return j;
   }
-  if (val_is(task, OP_WATCH)) return begin_turn(r, j) ? j : NULL;
+  if (val_is(task, OP_CONVERSE) || val_is(task, OP_WATCH_DIALOG)) {
+    const Value *fuel = task->args[3], *d = task->args[4];
+    if (fuel->kind != VAL_NAT || !fuel->nat || fuel->nat > TASK_PROMPTS_MAX ||
+        !val_is(d, OP_DIALOG_INTRO)) {
+      exceeded(r, "expected a finite closed dialog");
+      return NULL;
+    }
+    j->dialog = alloc(r, sizeof *j->dialog);
+    if (!j->dialog) return NULL;
+    j->dialog->transition = d->args[1];
+    j->dialog->state = d->args[2];
+    j->dialog->fuel = (uint32_t)fuel->nat;
+  }
+  if (j->dialog || val_is(task, OP_WATCH)) return begin_turn(r, j, task->args[1]) ? j : NULL;
   if (!val_is(task, OP_BOTH) && !val_is(task, OP_RACE) && !val_is(task, OP_THEN)) {
     exceeded(r, "expected a closed Task point");
     return NULL;
@@ -539,14 +625,19 @@ static int execute(Runner *r, const Value *task) {
       }
     }
     if (!next) return invalid(r, "no live occurrence for a suspended task");
-    if (!advance(r, next)) return 0;
+    if (!advance(r, next)) {
+      /* A failed close may already have unlinked the turn. The outer
+         cancellation pass can only see still-active occurrences. */
+      release_session(r, next);
+      return 0;
+    }
     while (next->result && next->parent) {
       next = next->parent;
       if (!resolve(r, next)) return 0;
     }
   }
   MockReport *out = r->report;
-  if (out->started != out->terminals + out->cancelled)
+  if (out->started != out->terminals + out->cancelled || out->opened != out->closed)
     return invalid(r, "an occurrence is still live at exit");
   if (!concrete_point(r, root->result))
     return r->m->diag->set ? 0 : invalid(r, "a completion did not produce closed point data");
@@ -577,6 +668,8 @@ int mock_run(Machine *m, uint32_t index, const TaskBudget *budget,
   r.report = out;
   memset(out, 0, sizeof *out);
   if (index >= m->def_count || !budget->wall_ms) return exceeded(&r, "expected a bounded Task or Entry");
+  if ((uint64_t)budget->event_bytes + budget->reply_bytes + budget->session_bytes > TASK_STORAGE_MAX)
+    return exceeded(&r, "storage exceeds the Task quota");
   DefInfo *d = &m->defs[index];
   m->def = d->name;
   m->fuel = EVAL_FUEL_STEPS;
@@ -598,7 +691,15 @@ int mock_run(Machine *m, uint32_t index, const TaskBudget *budget,
     }
     task = args ? apply_value(m, task->args[1], args) : NULL;
   }
-  if (!task || !execute(&r, task)) return 0;
+  if (!task || !execute(&r, task)) {
+    /* A failed continuation can leave siblings suspended even when
+       construction of their parent did not return a complete tree. */
+    for (uint32_t i = 0; i < r.count; ++i) {
+      Job *j = r.turns[i].active;
+      if (j) cancel(&r, j, out->settled > j->time ? out->settled : j->time);
+    }
+    return 0;
+  }
   /* Virtual elapsed time includes the last cleanup. Charge per-turn
      setup and terminal handling, observed notices and the evaluator's
      actual tick count in addition to the input and fixed overhead. */

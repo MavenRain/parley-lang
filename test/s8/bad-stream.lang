@@ -1,0 +1,1 @@
+def bad : TurnStream -> Dialog := fun t => dialog (fun _ _ => none) t

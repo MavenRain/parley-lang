@@ -63,40 +63,81 @@ static void fault(Store *s) {
   fprintf(stderr, ",\"line\":%d,\"column\":%d}\n", d->line, d->col);
 }
 
-static int add(Store *s, const char *file) {
+static int add(Store *s, const char *file, const char *source) {
   s->subject = file;
-  char *source = NULL;
-  size_t len = 0;
-  if (!read_source(&s->arena, file, &source, &len, &s->diag)) return 0;
+  size_t len;
+  if (source) {
+    len = strlen(source);
+  } else {
+    char *input;
+    if (!read_source(&s->arena, file, &input, &len, &s->diag)) return 0;
+    source = input;
+  }
   if (!read_graph(s, file, source, len)) return 0;
   if (!s->submitted) return db_error(s, "DB_NAME", "no declarations to add");
   return write_graph(s);
 }
 
-static int run(Store *s, const char *path, const char *arg, const char *second) {
+static int run(Store *s, const char *path, const char *arg, const char *second,
+               const char *source) {
   int adding = !strcmp(s->op, "add");
   int renaming = !strcmp(s->op, "rename");
   int importing = !strcmp(s->op, "import");
   int copying = importing || !strcmp(s->op, "export");
   int ok = db_open(s, importing ? arg : path, adding, adding || renaming);
   if (ok) {
-    if (adding) ok = add(s, arg);
+    if (adding) ok = add(s, arg, source);
     else if (renaming) ok = rename_binding(s, arg, second);
     else if (copying) ok = snapshot(s, importing ? path : arg);
     else ok = db_query(s, s->op, arg);
   }
   if (ok && !copying && !s->diag.set) ok = sql_exec(s, "COMMIT", "commit snapshot");
   if (!db_close(s) || !ok || s->diag.set) {
-    fault(s);
+    if (!s->diag.set) db_error(s, "DB_IO", "storage operation failed");
     return 1;
   }
   if (adding) {
-    printf("{\"checked\":%u,\"dependent_checks\":%u,\"rehashed\":%u,"
+    fprintf(s->out, "{\"checked\":%u,\"dependent_checks\":%u,\"rehashed\":%u,"
            "\"reused\":%u,\"laws\":%u,\"conversions\":%u,\"budgets\":%u}\n",
            s->m.checked_program, s->m.checked_program - s->submitted,
            s->rehashed, s->reused, s->laws, s->conversions, s->budgets);
-  } else if (renaming || copying) puts("{\"ok\":true}");
+  } else if (renaming || copying) fputs("{\"ok\":true}\n", s->out);
   return 0;
+}
+
+static int request(const char *path, const char *op, const char *arg, const char *second,
+                   const char *source, FILE *out, const char **code) {
+  if (!strcmp(op, "why")) {
+    const DbHelp *help = db_help(arg);
+    fputs("{\"code\":", out);
+    db_json(out, arg);
+    fputs(",\"detail\":", out);
+    db_json(out, help->detail);
+    fputs(",\"hint\":", out);
+    db_json(out, help->hint);
+    fputs("}\n", out);
+    return 0;
+  }
+  Store s = {0};
+  s.op = op;
+  s.out = out;
+  s.subject = path;
+  arena_init(&s.arena, (size_t)1 << 30);
+  int status = run(&s, path, arg, second, source);
+  if (status) {
+    if (code) *code = s.diag.code;
+    else fault(&s);
+  }
+  arena_release(&s.arena);
+  return status;
+}
+
+const char *db_tool(const char *path, const char *op, const char *arg,
+                    const char *second, FILE *out) {
+  const char *code = NULL;
+  int adding = !strcmp(op, "add");
+  request(path, op, adding ? "source.lang" : arg, second, adding ? arg : NULL, out, &code);
+  return code;
 }
 
 int db_command(int argc, char **argv) {
@@ -113,24 +154,8 @@ int db_command(int argc, char **argv) {
   unsigned j = 0;
   while (j < sizeof verbs / sizeof *verbs && strcmp(verbs[j], op)) ++j;
   if (j == sizeof verbs / sizeof *verbs || argc - i != 1 + !strcmp(op, "rename")) return -1;
-  if (!strcmp(op, "why")) {
-    const DbHelp *help = db_help(argv[i]);
-    fputs("{\"code\":", stdout);
-    db_json(stdout, argv[i]);
-    fputs(",\"detail\":", stdout);
-    db_json(stdout, help->detail);
-    fputs(",\"hint\":", stdout);
-    db_json(stdout, help->hint);
-    puts("}");
-  } else {
-    Store s = {0};
-    s.op = op;
-    s.subject = path;
-    arena_init(&s.arena, (size_t)1 << 30);
-    int status = run(&s, path, argv[i], argv[i + 1]);
-    arena_release(&s.arena);
-    if (status) return status;
-  }
+  int status = request(path, op, argv[i], argv[i + 1], NULL, stdout, NULL);
+  if (status) return status;
   if (fflush(stdout) || ferror(stdout)) {
     fputs("langc: IO: cannot write storage output\n", stderr);
     return 2;

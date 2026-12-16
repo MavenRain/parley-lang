@@ -1,0 +1,7 @@
+-- A closed transition must choose an arm even outside a Task.
+def stuck : Color := hcomp Color i0 (fun (i : I) => []) red
+def halt : Option (Prod Prompt Unit) := none
+def more := some (pair (prompt "again") unit)
+def advance : Unit -> Reply -> Option (Prod Prompt Unit) := fun s r =>
+  fold halt more halt stuck
+def bad := dialog advance unit

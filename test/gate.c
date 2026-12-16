@@ -995,6 +995,19 @@ static void task_vectors(void) {
          6u + sizeof tests / sizeof *tests, sizeof limits / sizeof *limits);
 }
 
+static void dialog_vectors(void) {
+  const char *file = "test/s8/observations.lang";
+  current = file;
+  if (!OK(LANGC, "eval", file, "peek") || strcmp(out, "prompt \"next\"\n"))
+    failure("a finite prompt observation");
+  if (!OK(LANGC, "eval", file, "stopped") || strcmp(out, "none\n"))
+    failure("a stopped observation");
+  const char *names[] = {"machine", "exposed", "stored", "kept"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; ++i)
+    refuse(RUN(LANGC, "eval", file, names[i]), 1, "TASK_COHERENCE", names[i]);
+  puts("S8 CLI: 2 observations, 4 observer refusals");
+}
+
 static void style(const char *base) {
   DIR *d = opendir(base);
   struct dirent *e;
@@ -1044,6 +1057,7 @@ int main(void) {
   data_boundaries();
   codec_boundaries();
   task_vectors();
+  dialog_vectors();
   review();
   style(".");
   current = "gate";

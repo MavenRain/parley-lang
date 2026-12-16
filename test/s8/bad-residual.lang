@@ -1,0 +1,1 @@
+def bad : Dialog := dialog (fun s r => some (pair (prompt (text r)) r)) unit

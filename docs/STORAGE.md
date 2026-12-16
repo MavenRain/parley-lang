@@ -168,6 +168,41 @@ on every `Entry`, replaying fixed memory, work, stack, supervised timer
 obligations before committing. A failed replay rolls back the database
 and preserves the prior graph.
 
+### S8 additions to format 1
+
+The [dialog operations](DIALOG.md) extend the table without changing
+the meaning of any earlier byte. Instance and field are zero. Use
+the S8 reader for the new tags. Existing names and fields with these
+spellings still resolve before the new operations.
+
+| Tag | Operation | Core arguments |
+|---|---|---|
+| `0x4c` | Dialog | None |
+| `0x4d` | dialog | State type, transition, seed |
+| `0x4e` | step | Dialog and Reply |
+| `0x4f` | converse | Agent, Prompt, Limits, fuel and Dialog |
+| `0x50` | watchDialog | The five converse arguments, observer seed, event handler, terminal handler and summary type |
+
+The Task record keeps its version. Recompute the session reservation
+from the checked sites on every admission and affected replay. Recheck
+the state and handlers, fuel, permission and capacity, then repeat
+workflow lowering for each affected Entry. No lease, session history,
+provider record or transport data enters the encoding. Regenerating
+a reflexivity witness also refreshes its endpoint dependencies. A
+change through zero fuel can erase or restore a reference in a
+normalized endpoint.
+
+An introduction or `step` can appear outside a Task. Check each
+under its binders. In a term or a direct written annotation the Core
+retains the operation. Recheck its finite observation before replaying
+a dependent law, even on a transitive change. Keep the dependencies
+of the source. Reading a captured prompt while simulating a transition
+does not add a direct dependency on that branch's prompt. A nested
+type that can erase the operation keeps its conversion guard.
+
+The [MCP server](MCP.md) uses the same transactions and checked graph
+operations. It never stores a protocol envelope or a diagnostic.
+
 ### Independent vectors
 
 The tests use `shasum -a 384` results for hand-framed inputs and compare

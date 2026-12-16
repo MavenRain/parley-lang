@@ -40,6 +40,7 @@ typedef struct {
   uint32_t level;     /* the number of binders */
   unsigned depth;
   unsigned checking_type; /* A checked type may be stored in normal form. */
+  int source_annotation; /* A definition retains its explicit annotation. */
   unsigned finite_cases; /* total fallback cases in this declaration */
   uint32_t eta_count;
   uint32_t self;       /* the first family of the block whose fields are checked, or NO_FAMILY */
@@ -105,6 +106,7 @@ typedef enum {
   RULE_DATA,
   RULE_TASK,
   RULE_TASK_CELL,
+  RULE_DIALOG,
   RULE_STREAM,
   RULE_FLAG_IF,
   RULE_NONZERO,       /* NonZero Nat */
@@ -3157,8 +3159,17 @@ static const Core *rule_flag_if(Call *k) {
 static const Core *check_data_premise(Checker *c, const Core *t) {
   if (!t) return NULL;
   unsigned char saved = c->m->reading;
+  /* Like Task analysis, checking a retained transition can inspect a
+     different closure after an update. Keep the source references,
+     then repeat this check for every affected Core. A nested type
+     can erase the operation and still needs conversion evidence. */
+  unsigned char *reads = c->m->reads;
+  if ((t->op == OP_STEP || t->op == OP_DIALOG_INTRO) &&
+      (!c->checking_type || (c->source_annotation && c->checking_type == 1)))
+    c->m->reads = NULL;
   c->m->reading = c->checking_type ? USE_CONVERSION : USE_ARITHMETIC;
-  int ok = data_premise(c->m, t, c->env);
+  int ok = data_premise(c->m, t, c->env, c->level);
+  c->m->reads = reads;
   c->m->reading = saved;
   return ok ? t : NULL;
 }
@@ -3193,11 +3204,41 @@ static const Core *rule_data(Call *k) {
   return op == OP_APPEND ? check_data_premise(c, t) : t;
 }
 
+/* A transition cannot call the corecursor. It produces just the data
+   for a successor. Only step rebuilds the residual description. */
+static const Core *rule_dialog(Call *k) {
+  Checker *c = k->c;
+  Machine *m = c->m;
+  const Value *d = tyop(c, OP_DIALOG, 0, NULL, NULL, NULL);
+  const Value *reply = data_type(m, "Reply");
+  const Value *prompt = data_type(m, "Prompt");
+  if (!d || !reply || !prompt) return NULL;
+  const Value *s = d;
+  const Core *seed = NULL;
+  if (k->b->op == OP_DIALOG_INTRO) {
+    seed = infer(c, k->args[1], &s);
+    if (!seed || !task_data(m, s, 0)) return NULL;
+  }
+  const Value *pair = tyop(c, OP_PROD, 2, prompt, s, NULL);
+  const Value *next = pair ? tyop(c, OP_OPTION, 1, pair, NULL, NULL) : NULL;
+  if (!next) return NULL;
+  if (k->b->op == OP_STEP) {
+    const Core *x = check(c, k->args[0], d);
+    k->type = next;
+    return x ? check_data_premise(c, op3(c, OP_STEP, 0, 2, x, check(c, k->args[1], reply), NULL)) : NULL;
+  }
+  const Value *transition = val_arrow(m, s, val_arrow(m, reply, next));
+  const Core *f = transition ? check(c, k->args[0], transition) : NULL;
+  k->type = d;
+  return f ? check_data_premise(c, op3(c, OP_DIALOG_INTRO, 0, 3,
+                                      quote_value(m, c->level, s), f, seed)) : NULL;
+}
+
 static const Core *rule_watch(Call *k) {
   Checker *c = k->c;
   Machine *m = c->m;
   const Value *s = NULL, *r = NULL;
-  const Core *args[6];
+  const Core *args[9];
   args[0] = check(c, k->args[0], data_type(m, "Agent"));
   args[1] = args[0] ? check(c, k->args[1], data_type(m, "Prompt")) : NULL;
   args[2] = args[1] ? check(c, k->args[2], data_type(m, "Limits")) : NULL;
@@ -3211,17 +3252,36 @@ static const Core *rule_watch(Call *k) {
     for (uint32_t i = 0; i < 3; ++i) fn = core_app(c, fn, args[i]);
     return k->type ? fn : NULL;
   }
-  args[3] = infer(c, k->args[3], &s);
-  if (!args[3] || !task_data(m, s, 0)) return NULL;
+  Op op = k->b->op;
+  const Value *hint = val_is(k->hint, OP_TASK) ? k->hint->args[0] : NULL;
+  uint32_t i = 3;
+  if (op != OP_WATCH) {
+    args[3] = check(c, k->args[3], tyop(c, OP_NAT, 0, NULL, NULL, NULL));
+    args[4] = args[3] ? check(c, k->args[4], tyop(c, OP_DIALOG, 0, NULL, NULL, NULL)) : NULL;
+    if (!args[4]) return NULL;
+    if (op == OP_CONVERSE) {
+      k->type = task_type(c, dialog_result_type(m, NULL));
+      return k->type ? core_op(c, op, 0, 0, args, 5) : NULL;
+    }
+    i = 5;
+    hint = val_is(hint, OP_PROD) && val_is(hint->args[1], OP_LIST) ?
+           hint->args[1]->args[0] : NULL;
+  }
+  args[i] = infer(c, k->args[i], &s);
+  if (!args[i] || !task_data(m, s, 0)) return NULL;
   const Value *event = data_type(m, "Event");
   if (!event) return NULL;
-  args[4] = check(c, k->args[4], val_arrow(m, s, val_arrow(m, event, s)));
-  if (!args[4]) return NULL;
-  args[5] = task_fn(c, k->args[5], s, end,
-                    val_is(k->hint, OP_TASK) ? k->hint->args[0] : NULL, &r);
-  if (!args[5] || !task_data(m, r, 0)) return NULL;
-  k->type = tyop(c, OP_TASK, 1, r, NULL, NULL);
-  return core_op(c, OP_WATCH, 0, 0, args, 6);
+  args[i+1] = check(c, k->args[i+1], val_arrow(m, s, val_arrow(m, event, s)));
+  if (!args[i+1]) return NULL;
+  args[i+2] = task_fn(c, k->args[i+2], s, end, hint, &r);
+  if (!args[i+2] || !task_data(m, r, 0)) return NULL;
+  if (op == OP_WATCH_DIALOG) {
+    args[8] = quote_value(m, c->level, r);
+    if (!args[8]) return NULL;
+    r = dialog_result_type(m, r);
+  }
+  k->type = task_type(c, r);
+  return k->type ? core_op(c, op, 0, 0, args, op == OP_WATCH ? 6 : 9) : NULL;
 }
 
 static const Core *rule_task(Call *k) {
@@ -3236,7 +3296,7 @@ static const Core *rule_task(Call *k) {
     k->type = val_univ(c->m, 0);
     return op3(c, OP_TASK, 0, 1, x, NULL, NULL);
   }
-  if (op == OP_WATCH) return rule_watch(k);
+  if (op == OP_WATCH || op == OP_CONVERSE || op == OP_WATCH_DIALOG) return rule_watch(k);
   if (op == OP_DONE) {
     if (hint) {
       a = hint->args[0];
@@ -3344,6 +3404,8 @@ static const Core *rule(Call *k) {
     return rule_task(k);
   case RULE_TASK_CELL:
     return rule_task_cell(k);
+  case RULE_DIALOG:
+    return rule_dialog(k);
   case RULE_STREAM:
     return nul(FAIL(k->c, "TASK_SCOPE", "TurnStream is private to watch"));
   case RULE_DATA:
@@ -3619,9 +3681,23 @@ static int resolve_head(Checker *c, const Term *head, Head *h) {
     return 1;
   if (d != NO_DEF)
     return 1;
-  if (!find_known_origin(c, head->name, ORIGIN_PROGRAM, h))
-    return unknown_name(c, head->name);
-  return 1;
+  if (find_known_origin(c, head->name, ORIGIN_PROGRAM, h)) return 1;
+  /* These were ordinary names before S8. Preserve existing terms,
+     constructors and field projections, including stored definitions. */
+  static const Builtin dialogs[] = {
+    {"Dialog", 0, RULE_TYPE0, OP_DIALOG, OP_DIALOG, 0},
+    {"dialog", 2, RULE_DIALOG, OP_DIALOG_INTRO, OP_DIALOG, 0},
+    {"step", 2, RULE_DIALOG, OP_STEP, OP_OPTION, 0},
+    {"converse", 5, RULE_TASK, OP_CONVERSE, OP_TASK, 0},
+    {"watchDialog", 8, RULE_TASK, OP_WATCH_DIALOG, OP_TASK, 0}
+  };
+  for (size_t i = 0; i < sizeof dialogs / sizeof *dialogs; ++i) {
+    if (strcmp(head->name, dialogs[i].name)) continue;
+    h->kind = HEAD_BUILTIN;
+    h->builtin = &dialogs[i];
+    return 1;
+  }
+  return unknown_name(c, head->name);
 }
 
 static uint32_t known_arity(const Checker *c, const Head *h) {
@@ -5099,7 +5175,9 @@ static int check_def(Checker *c, const Decl *d) {
   const Core *body;
   if (d->type) {
     c->task_poly_ok = NULL;
+    c->source_annotation = 1;
     t = check_type(c, d->type, &level);
+    c->source_annotation = 0;
     c->m->reading = USE_ANNOTATION;
     tv = here(c, t);
     c->m->reading = USE_CONVERSION;

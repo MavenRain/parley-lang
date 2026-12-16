@@ -318,12 +318,6 @@ int turn_limits(Machine *m, const Value *v, TurnLimits *l) {
          bound(m, "a turn needs five statically known Limits fields");
 }
 
-/* The mock uses a virtual clock. Charge one microsecond per available
-   evaluator tick and one millisecond each for launch and shutdown.
-   A turn reserves a setup tick, a terminal tick and one ms per notice.
-   Real adapters need an independently verified host envelope. */
-#define FIXED_MS (2u + (EVAL_FUEL_STEPS + 999u) / 1000u)
-
 static int merge(Machine *m, TaskBudget *a, const TaskBudget *b, int alternatives) {
   if (alternatives) {
     if (a->prompts < b->prompts) a->prompts = b->prompts;
@@ -343,8 +337,12 @@ static int merge(Machine *m, TaskBudget *a, const TaskBudget *b, int alternative
     a->reply_bytes += b->reply_bytes;
   }
   a->writes |= b->writes;
-  return a->reply_bytes <= TASK_STORAGE_MAX - a->event_bytes ||
-         bound(m, "cannot reserve all event slots and separate terminal payloads");
+  /* A serial site reserves the full prompt and reply envelope. Preserve
+     that bound through both joins and sequencing, as in the manifest. */
+  if (a->session_bytes || b->session_bytes)
+    a->session_bytes = a->prompts * TEXT_BYTES_MAX + a->reply_bytes;
+  return a->reply_bytes + a->session_bytes <= TASK_STORAGE_MAX - a->event_bytes ||
+         bound(m, "cannot reserve all event slots, terminals and session history");
 }
 
 typedef struct {
@@ -494,6 +492,22 @@ static int check_value(Analysis *a, const Value *v, uint32_t base_level,
   }
 }
 
+/* Check finite observations even when there is no Task. Walk the
+   transition under fresh variables without unrolling the residual. */
+int dialog_value(Machine *m, const Value *v, uint32_t level) {
+  Analysis a = {m, level, 0, level, 0};
+  return check_value(&a, v, level, level, level, 1, NULL, NULL) ||
+         bound(m, "a dialog state, transition or observation cannot produce point data");
+}
+
+static int observed(Analysis *a, const Value *fn, unsigned depth) {
+  Machine *m = a->m;
+  uint32_t lv = a->level;
+  const Value *partial = apply_value(m, fn, val_var(m, lv));
+  const Value *result = partial ? apply_value(m, partial, val_var(m, lv+1u)) : NULL;
+  return check_value(a, result, lv+2u, lv+2u, lv+2u, depth+1u, NULL, NULL);
+}
+
 static int watch_cost(Analysis *a, const Value *v, unsigned depth, TaskBudget *out) {
   Machine *m = a->m;
   const Value *agent = v->args[0];
@@ -506,25 +520,39 @@ static int watch_cost(Analysis *a, const Value *v, unsigned depth, TaskBudget *o
   if (!permission || p->inst >= m->ctor_count || m->ctors[p->inst].family != permission->inst)
     return bound(m, "invalid turn permission");
   if (!check_value(a, v->args[0], a->level, a->level, a->level, depth + 1u, NULL, NULL) ||
-      !check_value(a, v->args[1], a->level, a->level, a->level, depth + 1u, NULL, NULL) ||
-      !check_value(a, v->args[3], a->level, a->level, a->level, depth + 1u, NULL, NULL))
+      !check_value(a, v->args[1], a->level, a->level, a->level, depth + 1u, NULL, NULL))
     return 0;
-  uint32_t lv = a->level;
-  const Value *s0 = val_var(m, lv);
-  const Value *e0 = val_var(m, lv + 1u);
-  const Value *step = apply_value(m, apply_value(m, v->args[4], s0), e0);
-  const Value *fin = apply_value(m, apply_value(m, v->args[5], s0), e0);
-  if (!check_value(a, step, lv + 2u, lv + 2u, lv + 2u, depth + 1u, NULL, NULL) ||
-      !check_value(a, fin, lv + 2u, lv + 2u, lv + 2u, depth + 1u, NULL, NULL))
-    return 0;
+  uint32_t n = 1;
+  if (v->op != OP_WATCH) {
+    const Value *fuel = v->args[3], *d = v->args[4];
+    if (fuel->kind != VAL_NAT || !fuel->nat || fuel->nat > TASK_PROMPTS_MAX)
+      return bound(m, "dialog needs a static fuel bound through 64");
+    n = (uint32_t)fuel->nat;
+    /* The seed may depend on an earlier reply. Validate the transition
+       for arbitrary state and reply, including every branch of a stop. */
+    if (val_is(d, OP_DIALOG_INTRO)) {
+      if (!task_data(m, d->args[0], 0) ||
+          !check_value(a, d->args[2], a->level, a->level, a->level, depth+1u, NULL, NULL) ||
+          (n > 1 && !observed(a, d->args[1], depth))) return 0;
+    } else if (d->kind != VAL_VAR || d->nat >= a->parameters) return 0;
+  }
+  if (v->op != OP_CONVERSE) {
+    uint32_t i = v->op == OP_WATCH ? 3 : 5;
+    if (!check_value(a, v->args[i], a->level, a->level, a->level, depth+1u, NULL, NULL) ||
+        !observed(a, v->args[i+1], depth) || !observed(a, v->args[i+2], depth)) return 0;
+  }
   uint64_t ms = (uint64_t)l.turn_ms + l.cleanup_ms + l.events + 2u;
   if (ms > UINT32_MAX) return bound(m, "turn time exceeds 32-bit milliseconds");
-  out->prompts = 1;
-  out->wall_ms = (uint32_t)ms;
-  out->events = l.events;
-  out->event_bytes = l.events * l.event_bytes;
-  out->reply_bytes = l.reply_bytes;
-  out->writes = p->inst != m->families[permission->inst].first_ctor;
+  TaskBudget turn = {0};
+  turn.prompts = 1;
+  turn.wall_ms = (uint32_t)ms;
+  turn.events = l.events;
+  turn.event_bytes = l.events * l.event_bytes;
+  turn.reply_bytes = l.reply_bytes;
+  if (n > 1) turn.session_bytes = TEXT_BYTES_MAX + l.reply_bytes;
+  turn.writes = p->inst != m->families[permission->inst].first_ctor;
+  for (uint32_t i = 0; i < n; ++i)
+    if (!merge(m, out, &turn, 0)) return 0;
   return 1;
 }
 
@@ -599,7 +627,8 @@ static const Value *analyze(Analysis *a, const Value *v, unsigned depth, TaskBud
     if (head && head->kind == VAL_VAR && head->nat < a->parameters)
       return unknown(a);
   }
-  if (val_is(v, OP_WATCH)) return watch_cost(a, v, depth, out) ? unknown(a) : NULL;
+  if (val_is(v, OP_WATCH) || val_is(v, OP_CONVERSE) || val_is(v, OP_WATCH_DIALOG))
+    return watch_cost(a, v, depth, out) ? unknown(a) : NULL;
   if (!val_is(v, OP_THEN) && !val_is(v, OP_BOTH) && !val_is(v, OP_RACE)) return NULL;
   TaskBudget right = {0};
   const Value *x = analyze(a, v->args[0], depth + 1u, out);
@@ -658,19 +687,24 @@ int task_budget(Machine *m, uint32_t index, TaskBudget *out) {
   }
   if (!type || m->diag->set) return 0;
   int entry = task_entry(m, type);
-  if (!entry && !val_is(type, OP_TASK)) return 1;
+  int dialog = val_is(type, OP_DIALOG) ||
+    (val_is(type, OP_OPTION) && val_is(type->args[0], OP_PROD) &&
+     val_is(type->args[0]->args[1], OP_DIALOG));
+  if (!entry && !dialog && !val_is(type, OP_TASK)) return 1;
   /* A parametric library combinator has no independent launch. Still
      check its known work, including branches that ignore the parameter. */
   if (entry && arity) return bound(m, "an Entry must have fixed input limits and no outer arguments");
-  if (!entry && !task_data(m, type->args[0], schematic)) return 0;
+  if (!entry && !dialog && !task_data(m, type->args[0], schematic)) return 0;
   const Value *v = def_value(m, index);
   for (uint32_t i = 0; v && i < arity; ++i)
     v = apply_value(m, v, val_var(m, i));
+  /* Substitution into a checked introduction can reveal a stuck seed. */
+  if (dialog) return dialog_value(m, v, arity);
   Analysis a = {m, arity, 0, arity, schematic};
   int ok = entry ? entry_cost(&a, v, out) : analyze(&a, v, 1, out) != NULL;
   if (!ok || m->diag->set)
     return bound(m, "cannot bound the task spine, match or continuation for all inputs");
-  uint32_t extra = FIXED_MS + out->inputs * (out->input_bytes + 1u);
+  uint32_t extra = TASK_FIXED_MS + out->inputs * (out->input_bytes + 1u);
   if (out->wall_ms > UINT32_MAX - extra) return bound(m, "wall bound exceeds 32-bit milliseconds");
   out->wall_ms += extra;
   if (schematic) memset(out, 0, sizeof *out);

@@ -1,0 +1,1 @@
+def bad := dialog (fun _ _ => none) (done unit)

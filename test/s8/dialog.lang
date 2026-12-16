@@ -1,0 +1,35 @@
+-- One unrolling, including the neutral case, for every closed Reply state.
+def law : (f : Reply -> Reply -> Option (Prod Prompt Reply)) ->
+  (s : Reply) -> (r : Reply) ->
+  Path (Option (Prod Prompt Dialog)) (step (dialog f s) r)
+    (map (fun next => pair (first next) (dialog f (second next))) (f s r)) :=
+  fun f s r => refl
+
+def follow : Reply -> Reply -> Option (Prod Prompt Reply) :=
+  fun old r => some (pair (prompt (text old)) r)
+def stop : Unit -> Reply -> Option (Prod Prompt Unit) := fun _ _ => none
+def observe : Dialog -> Reply -> Option Prompt :=
+  fun d r => option none (fun x => some (first x)) (step d r)
+def twice : Dialog -> Reply -> Reply -> Option Prompt :=
+  fun d r q => option none (fun x => observe (second x) q) (step d r)
+
+def walks : (s : Reply) -> (r : Reply) -> (q : Reply) ->
+  Path (Prod (Option Prompt) (Option Prompt))
+    (pair (observe (dialog follow s) r) (twice (dialog follow s) r q))
+    (pair (some (prompt (text s))) (some (prompt (text r)))) :=
+  fun s r q => refl
+def halt : (r : Reply) -> Path (Option (Prod Prompt Dialog))
+  (step (dialog stop unit) r) none := fun r => refl
+
+-- Repackage the state. Finite walks agree without inspecting either seed.
+def carry : Text -> Reply -> Option (Prod Prompt Text) :=
+  fun s r => some (pair (prompt s) (text r))
+def related : (s : Reply) -> (r : Reply) -> (q : Reply) ->
+  Path (Prod (Option Prompt) (Option Prompt))
+    (pair (observe (dialog carry (text s)) r) (twice (dialog carry (text s)) r q))
+    (pair (observe (dialog follow s) r) (twice (dialog follow s) r q)) :=
+  fun s r q => refl
+def seed := reply "seed" (counts none none none none none)
+def fresh := reply "水🚲" (counts (some 0) none none none none)
+def machine := dialog follow seed
+def secondTurn := twice machine fresh seed

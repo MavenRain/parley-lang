@@ -10,6 +10,10 @@ Each `NAME.mjs` contains validated Wasm, a checked resource manifest and a fixed
 It bounds prompt counts, virtual time and fixed memory, decodes replies into checked cells, keeps scalar safety controls and stores checked definitions and proofs in SQLite.
 The compiler, storage and offline launcher work without network access or provider SDKs.
 S7 adds [provider adapters](docs/PROVIDERS.md). Live runs require explicit approval and a prompt cap. Antigravity's current policy cannot establish confinement, so its installed path refuses before sending.
+S8 adds [bounded dialogs](docs/DIALOG.md) and an [offline MCP server](docs/MCP.md).
+A dialog can choose its next prompt from the last successful reply.
+The runner owns its private session. Only tool-free ReadOnly Pi supports
+live reuse across turns.
 Run `make check` from the repository root to build with TinyCC, compare source evaluation, the IR interpreter, scalar Wasm and workflow executables on Node and Deno, and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
 
 ## Build and run one offline executable
@@ -53,6 +57,7 @@ build/langc bounds test/s5/turns.lang leftRace
 build/langc mock test/s5/turns.lang leftRace test/s5/tie.world
 build/langc mock test/s5/turns.lang watched test/s5/stream.world
 build/langc mock test/s5/entry.lang each test/s5/two-inputs.world go go
+build/langc mock test/s8/turns.lang twice test/s8/two.world
 ```
 
 The race reserves `P=3 W=20059ms`. The schedule puts all three terminals
@@ -119,7 +124,9 @@ stay offline. No SDK, provider account or key is bundled.
   their status on the host.
 - [CAPABILITY](probe/CAPABILITY.md) reports the host and SDK checks.
 - [WORKFLOW](docs/WORKFLOW.md) documents the executable format, ABI 1, preflight and supervision.
-- [PROVIDERS](docs/PROVIDERS.md) describes S7 permissions, adapter limits and offline evidence.
+- [PROVIDERS](docs/PROVIDERS.md) describes permissions, session limits and offline evidence.
+- [DIALOG](docs/DIALOG.md) shows a two-turn workflow and scoped observations.
+- [MCP](docs/MCP.md) gives the local tool schemas, transport limits and a request example.
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
 - [Domain](domain/README.md) describes the checked prelude and sample.
   `docs/host/` records the older upstream `tcc-wasm` kit for comparison.

@@ -1,5 +1,6 @@
 /* The parley-lang command line.
    Exit 0: ok. Exit 1: the program is refused. Exit 2: usage or IO. */
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -10,6 +11,7 @@
 #include "front/mock.h"
 #include "front/task.h"
 #include "flow.h"
+#include "mcp.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -65,6 +67,7 @@ static int usage(FILE *err) {
         "       langc [--db PATH] type NAME | find SIGNATURE\n"
         "       langc [--db PATH] refs NAME | callers NAME | dependents NAME\n"
         "       langc [--db PATH] export SNAPSHOT | import SNAPSHOT\n"
+        "       langc [--db PATH] mcp\n"
         "       langc why CODE\n", err);
   return 2;
 }
@@ -162,19 +165,20 @@ static int mjs_path(const char *path) {
   return n > 4 && !strcmp(path + n - 4, ".mjs");
 }
 
-static int executable(const Options *opt, Machine *m, uint32_t index, const TaskBudget *b) {
+static int executable(const Options *opt, Machine *m, uint32_t index,
+                      const TaskBudget *b, FILE *reply) {
   if (opt->runtime || !mjs_path(opt->out_path) || index >= m->def_count ||
       !task_entry(m, m->defs[index].type))
     return diag_fail(m->diag, "WASM_ENTRY", opt->entry, "select one Entry and a .mjs output") + 1;
   Flow *f = NULL;
   if (!flow_compile(m, index, b, &f)) return 1;
-  int status = flow_file(m, f, opt->out_path, opt->command == CMD_SCAN, opt->bytes);
+  int status = flow_file(m, f, opt->out_path, opt->command == CMD_SCAN, opt->bytes, reply);
   flow_free(f);
   return status || opt->command != CMD_SCAN ? status : flush_stdout(m->diag);
 }
 
 /* Evaluation and emission use the same admission check. */
-static int run_target(const Options *opt, Machine *machine, Diag *diag) {
+static int run_target(const Options *opt, Machine *machine, Diag *diag, FILE *reply) {
   IrProgram prog;
   FILE *out;
   size_t i;
@@ -230,6 +234,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
       if (!ok) return diag_fail(diag, "WASM_ABI", NULL, "cannot format ABI signature") + 1;
       return 0;
     case CMD_CHECK:
+      if (reply) return fputs("ok\n", reply) == EOF ? 2 : 0;
       if (puts("ok") == EOF) return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
       return flush_stdout(diag);
     case CMD_EVAL:
@@ -237,11 +242,11 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
         return diag_fail(diag, "TASK_COHERENCE", opt->entry, "use mock to observe a Task result") + 1;
       return eval_command(machine, &prog, opt->entry, opt->args, opt->arg_count, stdout);
     case CMD_SCAN:
-      return executable(opt, machine, index, &selected);
+      return executable(opt, machine, index, &selected, NULL);
     case CMD_BUILD:
       if (opt->entry || mjs_path(opt->out_path)) {
         if (!opt->entry && entries != 1) index = UINT32_MAX;
-        return executable(opt, machine, index, &selected);
+        return executable(opt, machine, index, &selected, reply);
       }
       if (tasks && !prog.func_count)
         return diag_fail(diag, "REFUSE_RESIDUAL", NULL, "Task and Entry have no scalar Wasm ABI") + 1;
@@ -261,18 +266,37 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   return ok ? 0 : 1;
 }
 
-static int run(const Options *opt, Arena *arena, Diag *diag) {
-  char *text = NULL;
-  size_t len = 0;
-  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+static int run_source(const Options *opt, Arena *arena, Diag *diag,
+                      const char *text, size_t len, FILE *reply) {
   DeclList decls;
   if (!front_load(arena, opt->prog_path, text, len, &decls, diag)) return 1;
   Machine machine;
   if (!check_program(arena, &decls, &machine, diag)) return 1;
-  return run_target(opt, &machine, diag);
+  return run_target(opt, &machine, diag, reply);
+}
+
+const char *compiler_tool(int build, const char *source, size_t len,
+                          const char *entry, FILE *out) {
+  Options opt = {0};
+  opt.command = build ? CMD_BUILD : CMD_CHECK;
+  opt.entry = entry;
+  opt.prog_path = "source.lang";
+  opt.out_path = "reply.mjs";
+  Arena arena;
+  Diag diag;
+  diag_init(&diag);
+  arena_init(&arena, ARENA_LIMIT_BYTES);
+  int status = run_source(&opt, &arena, &diag, source, len, out);
+  arena_release(&arena);
+  return status ? (diag.set ? diag.code : "IO") : NULL;
 }
 
 int main(int argc, char **argv) {
+  if ((argc == 2 && !strcmp(argv[1], "mcp")) ||
+      (argc == 4 && !strcmp(argv[1], "--db") && !strcmp(argv[3], "mcp"))) {
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 2;
+    return mcp_run(argc == 4 ? argv[2] : NULL, stdin, stdout);
+  }
   int storage = db_command(argc, argv);
   if (storage != -1) return storage;
   Diag diag;
@@ -284,7 +308,10 @@ int main(int argc, char **argv) {
   }
   Arena arena;
   arena_init(&arena, ARENA_LIMIT_BYTES);
-  int status = run(&opt, &arena, &diag);
+  char *text = NULL;
+  size_t len = 0;
+  int status = read_source(&arena, opt.prog_path, &text, &len, &diag)
+               ? run_source(&opt, &arena, &diag, text, len, NULL) : 2;
   arena_release(&arena);
   if (status != 0 && diag.set) diag_print(&diag, stderr);
   return status;

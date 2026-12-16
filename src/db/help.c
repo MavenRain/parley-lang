@@ -57,12 +57,14 @@ static const DbHelp messages[] = {
    "Use a positive deadline, at most 2147483647 ms, 65536 bytes per payload and 4096 events."},
   {"INPUT_LIMIT", "An entry input is outside its static envelope.",
    "Set fixed inputLimits up to 64 arguments and 65536 UTF-8 bytes each, then stay inside those caps."},
-  {"TASK_SCOPE", "The stream is private or an observer value is outside the data fragment.",
-   "Use watch with closed data for the seed and result. Keep functions and tasks outside this state."},
+  {"TASK_SCOPE", "Streams are private. Dialog state and observer values must be closed data.",
+   "Use closed data for the dialog seed and for watch or watchDialog state and results. "
+   "Keep functions, tasks and dialogs outside these values."},
   {"TASK_COHERENCE", "A task observer would expose its point constructors.",
    "Use then or map on the result and preserve all nine Task paths."},
-  {"TASK_BOUND", "The checked mock cannot reserve a finite Task budget.",
-   "Supply fixed limits, bound every fold and continuation, and stay within 64 prompts and 32-bit milliseconds."},
+  {"TASK_BOUND", "The checker cannot reserve a finite Task budget.",
+   "Fix limits and dialog fuel. Bound every fold and continuation. Stay within 64 prompts, "
+   "32-bit milliseconds and 512 MiB for events, replies and session history."},
   {"TASK_INTERFERENCE", "A concurrent write could distinguish two Task paths.",
    "Use ReadOnly agents or sequence the writes with then."},
   {"MOCK_WORLD", "The offline schedule cannot supply the checked turn.",

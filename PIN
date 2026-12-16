@@ -20,11 +20,13 @@ S3 requires local OpenSSL 4.1.0 libcrypto and headers via /opt/homebrew/opt/open
 Set OPENSSL to the local prefix if needed. No download runs during the build.
 Port source for S2 and later, errand-lang 6e2f63ef95ab55cdcb1518089db327af6e8160a0.
 Source tree 921783a06b5ea5deeef700260e11a97076ee885f. See docs/KERNEL.md.
+S8 ports src/mcp.c, src/mcp.h and src/mcp_proto.c and .h from that revision.
+The src/front/json.c and .h reader is unchanged. See docs/MCP.md.
 S3 links the pinned SQLite object with the probe flags above.
 Storage format 1 uses all 48 bytes of SHA-384. See docs/STORAGE.md.
 Optional local timings use make probe-hash and make probe-db.
 Run make check at the repository root. See docs/VALIDATION.md for
-the offline probes, scalar target, storage, data, Task, workflow and provider checks.
+the offline probes, scalar target, storage, data, Task, workflow, provider, dialog and MCP checks.
 
 S7 optional provider installation on AArch64 Darwin (2026-12-16)
 Antigravity ACP @agentclientprotocol/sdk 2.15.0, agy 1.5.14 (policy unverified)

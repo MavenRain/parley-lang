@@ -1,0 +1,2 @@
+def inside := dialog (fun _ _ => none) unit
+def bad := dialog (fun _ _ => none) (pair unit inside)

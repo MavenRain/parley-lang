@@ -32,16 +32,19 @@ static int fingerprint(const unsigned char *bytes, size_t n, char hash[97]) {
   return 1;
 }
 
+static int render(FILE *out, const unsigned char *body, size_t n, const char *hash) {
+  return fputs(prefix, out) >= 0 && fwrite(body, 1, n, out) == n &&
+         fputs(middle, out) >= 0 && fputs(hash, out) >= 0 && fputs(suffix, out) >= 0 &&
+         fwrite(launcher_source, 1, launcher_source_len, out) == launcher_source_len;
+}
+
 /* Create a new path only. A refused build cannot truncate an input or
    follow a symlink. The scanner never evaluates the supplied program. */
 static int publish(const char *path, const unsigned char *body, size_t n, const char *hash) {
   int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
   if (fd < 0) return 0;
   FILE *out = fdopen(fd, "wb");
-  int ok = out && fputs(prefix, out) >= 0 && fwrite(body, 1, n, out) == n &&
-           fputs(middle, out) >= 0 && fputs(hash, out) >= 0 && fputs(suffix, out) >= 0 &&
-           fwrite(launcher_source, 1, launcher_source_len, out) == launcher_source_len &&
-           !fflush(out) && !fchmod(fd, 0700);
+  int ok = out && render(out, body, n, hash) && !fflush(out) && !fchmod(fd, 0700);
   if (out) ok = fclose(out) == 0 && ok;
   else close(fd);
   if (!ok) unlink(path);
@@ -94,7 +97,7 @@ static int inspect(const Flow *f, const char *path, const unsigned char *canonic
   return ok;
 }
 
-int flow_file(Machine *m, const Flow *f, const char *path, int scan, int bytes) {
+int flow_file(Machine *m, const Flow *f, const char *path, int scan, int bytes, FILE *reply) {
   size_t size = 0;
   unsigned char *binary = NULL;
   char hash[97];
@@ -115,6 +118,9 @@ int flow_file(Machine *m, const Flow *f, const char *path, int scan, int bytes) 
       status = diag_fail(m->diag, "WASM_SCAN", m->def, "expected the checked executable") + 1;
     else if (bytes ? fwrite(readback, 1, size, stdout) != size : puts("ok") == EOF)
       status = diag_fail(m->diag, "IO", m->def, "cannot write scan result") + 2;
+  } else if (reply) {
+    if (!render(reply, body, n, hash))
+      status = diag_fail(m->diag, "IO_SIZE", m->def, "launcher exceeds reply limit") + 2;
   } else if (!publish(path, body, n, hash)) {
     status = diag_fail(m->diag, "IO", m->def, "cannot create a new file at '%s'", path) + 2;
   }

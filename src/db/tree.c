@@ -155,7 +155,8 @@ static const Op operations[] = {
   OP_GLUE_ELEM, OP_UNGLUE, OP_NONZERO, OP_NONZERO_OF, OP_NONZERO_VALUE, OP_ADD_FITS,
   OP_MUL_FITS, OP_FITS, OP_ADD_FITS_OF, OP_MUL_FITS_OF, OP_NAT_MUL, OP_FIN_VALUE,
   OP_TEXT, OP_APPEND, OP_LENGTH, OP_COMPARE, OP_DECODE,
-  OP_TASK, OP_DONE, OP_THEN, OP_BOTH, OP_RACE, OP_WATCH, OP_TASK_CELL
+  OP_TASK, OP_DONE, OP_THEN, OP_BOTH, OP_RACE, OP_WATCH, OP_TASK_CELL,
+  OP_DIALOG, OP_DIALOG_INTRO, OP_STEP, OP_CONVERSE, OP_WATCH_DIALOG
 };
 
 typedef struct {
@@ -164,7 +165,7 @@ typedef struct {
   Link *link;
   Blob in, names;
   TreeBuf out, labels, slots;
-  int read, failed, guard, in_type, in_premises;
+  int read, failed, guard, in_type, in_premises, dialog;
   uint32_t def_limit;
   unsigned depth;
 } Codec;
@@ -538,6 +539,8 @@ static const Core *tree(Codec *c, const Core *in, uint32_t level, int optional) 
     break;
   case CORE_OP:
     operation(c, p);
+    if (c->read && !c->in_type && (p->op == OP_DIALOG_INTRO || p->op == OP_STEP))
+      c->dialog = 1;
     p->args = terms(c, p->args, p->argc, level, 0);
     break;
   case CORE_PATHP:
@@ -881,7 +884,7 @@ int decode_node(Store *s, Node *n) {
     FamilyInfo *f = &m->families[n->start.family + j];
     if (f->is_cocell_pos) f->cocell_name = n->name;
   }
-  if (n->replay && !replay_precheck(s, n)) return 0;
+  if (n->replay && !replay_precheck(s, n, c.dialog)) return 0;
   for (uint32_t j = 0; j < n->size.def; ++j) {
     DefInfo *d = &m->defs[m->def_count];
     s->subject = m->def = d->name;

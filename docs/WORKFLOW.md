@@ -102,6 +102,14 @@ iteration consumes a notice or a terminal, except for the initial
 pass. The limit is `events + P + 1`. A separate counted byte loop
 compares UTF-8. There are no Wasm helper calls or recursive activations.
 
+A [dialog](DIALOG.md) has one start site, a remaining fuel counter,
+a guarded state and at most one active lease. The same pass can start
+its next turn after receiving a terminal success and computing a
+continuing step. The observer seed and notice counter reset at start.
+The target charges the transition at most n minus one times, the
+terminal handler n times and the event handler n times the notice cap
+for positive fuel n. Zero fuel reduces before lowering.
+
 The target specializes pure computation and proofs in the checked
 normalizer. It retains point fields, indices that carry data, projections,
 branch tests, exact Nat equality and order, Text length and bytewise
@@ -113,6 +121,12 @@ decoders and arithmetic without a lowering proof cause
 provable. An unresolved tie is refused. A discarded field that reduces
 away before lowering introduces no runtime demand. The scalar verifier
 and its proof and demand checks remain separate.
+
+The target can fold a completed list of replies or summaries. It
+bounds the number of links by the charged constructor sites and uses
+counted loops with private scratch space for the right fold. A traversal
+in a recurring observer or a traversal of a growing accumulator without
+an independent length bound gives `REFUSE_RESIDUAL`.
 
 [Verification](../src/flow_verify.c) checks local numbers, structured
 control, counter initialization and preservation, and a conservative
@@ -152,9 +166,15 @@ the counted argument vector. Known list spines specialize in the
 compiler. Exit has tag zero, an output Text pointer and a status
 pointer to tag 0 or 1.
 
-A descriptor is seven u32 words. The first packs version 1, provider
-ordinal and permission ordinal in the low three bytes, with a zero
-high byte. Next come the model Text pointer and five Limits fields
+A descriptor is seven u32 words. The first packs version, provider
+ordinal and permission ordinal in the low three bytes. Version 1 has
+a zero high byte and starts one fresh turn. Version 2 uses the high
+byte for a serial cap from 2 through 64. This extends the descriptor
+table within ABI 1. The same imports and record tags apply. An older
+launcher refuses version 2. A manifest with serial sites must also
+carry `sessionBytes = P * 65536 + replyBytes`. The verifier and launcher
+cross-check sites, caps, modes, model strings and reservations.
+Next come the model Text pointer and five Limits fields
 in declaration order. A prompt points at a tag-zero cell with one
 Text pointer. Default and `--mock` runs simulate both modes with no
 write capability. A `--live` turn enforces its mode as described in
@@ -224,7 +244,7 @@ Cancellation never implies remote rollback.
 | World | 1 MiB, 8192 rows, 64 declared occurrences |
 | Prompts and simultaneous slots | P, at most 64, including losers |
 | Turn | 4096 notices with separate event and terminal byte caps of 65536 each |
-| Aggregate notice and reply reservation | 512 MiB before the stricter Wasm memory check |
+| Aggregate notice, reply and session payloads | 512 MiB before the stricter Wasm memory check |
 | Fixed Wasm memory | 512 pages, 32 MiB, minimum equals maximum |
 | Constants and manifest | 4 MiB each, module at most 16 MiB |
 | Register program | 200000 instructions, 8192 locals, 128 control and operand slots |

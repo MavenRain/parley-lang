@@ -1,0 +1,5 @@
+def cap := limits (millis 12) (bytes 16) (bytes 65536) 256 (millis 1)
+def q := prompt "q"
+def f : Unit -> Reply -> Option (Prod Prompt Unit) := fun s _ => some (pair q s)
+def t := converse (Pi "demo" ReadOnly) q cap 2 (dialog f unit)
+def main := entry (inputLimits 0 (bytes 0)) (fun _ => then t (fun _ => done (exit "ok" Success)))

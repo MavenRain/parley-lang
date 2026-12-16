@@ -74,6 +74,7 @@ typedef struct {
   size_t first;
   uint32_t submitted, rehashed, reused, laws, budgets, conversions;
   const char *op;
+  FILE *out;
   const char *subject;
 } Store;
 
@@ -117,7 +118,7 @@ int encode_budget(Store *s, Node *n, const IrBudget *budget, uint32_t count);
 int encode_task_budget(Store *s, Node *n, const TaskBudget *budget);
 int valid_budget_blob(Blob b);
 int verify_budget_row(Store *s, const Key *key, Blob expected);
-int replay_precheck(Store *s, Node *n);
+int replay_precheck(Store *s, Node *n, int dialog);
 int prove_node(Store *s, Node *n);
 int read_graph(Store *s, const char *source, const char *text, size_t len);
 int write_graph(Store *s);

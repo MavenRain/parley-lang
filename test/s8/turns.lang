@@ -1,0 +1,167 @@
+-- Concrete observations for the source oracle and both workflow engines.
+def bot := Pi "fixture-p" ReadOnly
+def other := Codex "fixture-c" ReadOnly
+def writeBot := Codex "fixture-c" WorkspaceWrite
+def a := prompt "A"
+def b := prompt "B"
+def c := prompt "水🚲"
+def cap := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def emptyUsage := counts none none none none none
+def oneReply := reply "B" (counts (some 0) (some 7) none (some 0) none)
+def twoReply := reply "水🚲" (counts none (some 3) (some 5) none (some 2))
+def threeReply := reply "A" emptyUsage
+def okA := Ok Reply Fault oneReply
+def okB := Ok Reply Fault twoReply
+def okC := Ok Reply Fault threeReply
+def refused := Err Reply Fault Refused
+def lost := Err Reply Fault (Broken LostSession)
+def abort := Err Reply Fault Cancelled
+def over := Err Reply Fault Over
+def timed := Err Reply Fault TimedOut
+def large := Ok Reply Fault (reply "1234567890123" emptyUsage)
+def delta := Delta "é"
+def snap := Snapshot "水"
+def more := Delta "🚲"
+def tool := Tool (pair WriteTool Failed)
+def wide := Delta "12345"
+def R := Result Reply Fault
+def Replies := Result (List Reply) Fault
+def Summary := Prod (List Event) R
+def Journal := Prod Replies (List Summary)
+def next : Unit -> Reply -> Option (Prod Prompt Unit) :=
+  fun s r => some (pair (prompt (text r)) s)
+def again : Flag -> Reply -> Option (Prod Prompt Flag) :=
+  fun s r => some (pair (prompt (text r)) (flagIf s flagNo flagYes))
+def once : Flag -> Reply -> Option (Prod Prompt Flag) :=
+  fun s r => flagIf s (some (pair (prompt (text r)) flagNo)) none
+def stop : Unit -> Reply -> Option (Prod Prompt Unit) := fun _ _ => none
+def loop := dialog next unit
+def alt := dialog again flagNo
+def empty := Ok (List Reply) Fault []
+def one := Ok (List Reply) Fault [oneReply]
+def two := Ok (List Reply) Fault [oneReply, twoReply]
+def three := Ok (List Reply) Fault [oneReply, twoReply, threeReply]
+def otherTwo := Ok (List Reply) Fault [twoReply, threeReply]
+def err : Fault -> Replies := fun e => Err (List Reply) Fault e
+def firstFail := err Refused
+def tailFail := err (Broken LostSession)
+def cancelled := err Cancelled
+def expired := err TimedOut
+def overflow := err Over
+def singleton : R -> Replies := fun r =>
+  fold (fun x => Ok (List Reply) Fault [x]) (fun e => err e) r
+def collect : List Event -> Event -> List Event := fun s e => cons e s
+def finish : List Event -> R -> Summary := fun s r => pair s r
+def startEvents : List Event := []
+def journal := watchDialog bot a cap 3 loop startEvents collect finish
+def firstSummary := finish [tool, more, snap, delta] okA
+def secondSummary := finish [more] okB
+def lastSummary := finish [] okC
+def whole : Journal := pair three [firstSummary, secondSummary, lastSummary]
+def cut : Journal := pair tailFail [firstSummary, finish [snap] lost]
+def short : Journal := pair overflow [finish [delta] over]
+def zero := converse bot a cap 0 loop
+def exactlyOne := converse bot a cap 1 loop
+def reference := map singleton (ask bot a cap)
+def halt := converse bot a cap 4 (dialog stop unit)
+def carry := converse bot a cap 4 (dialog once flagYes)
+def double := converse bot a cap 2 loop
+def triple := converse bot a cap 3 loop
+def equivalent := converse bot a cap 3 alt
+def twin := both double double
+def race := first double (map singleton (ask other c cap))
+def after := then double (fun _ => converse writeBot a cap 2 loop)
+def high := converse bot a cap 64 loop
+
+-- The prompt comes from the previous state and the new reply replaces it.
+def previous : Reply -> Reply -> Option (Prod Prompt Reply) :=
+  fun s r => some (pair (prompt (text s)) r)
+def delay := converse bot a cap 3 (dialog previous twoReply)
+def delayed : (s : Reply) -> (r : Reply) -> Path (Option (Prod Prompt Dialog))
+  (step (dialog previous s) r)
+  (some (pair (prompt (text s)) (dialog previous r))) := fun s r => refl
+
+def zeroFuel : (d : Dialog) -> Path (Prod (Task Replies) (Task Journal))
+  (pair (converse bot a cap 0 d) (watchDialog bot a cap 0 d startEvents collect finish))
+  (pair (done empty) (done (pair empty []))) := fun d => refl
+def turnObservation : Path (Prod Summary Replies)
+  (pair (finish (collect (collect (collect (collect [] delta) snap) more) tool) okA)
+        (singleton lost))
+  (pair firstSummary tailFail) := refl
+def singletonReply : (x : Reply) -> Path Replies
+  (singleton (Ok Reply Fault x)) (Ok (List Reply) Fault [x]) := fun x => refl
+
+-- Views fold the returned spines, including the retained notices.
+def whyBroken : Reason -> Text := fun x =>
+  fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" x
+def whyFailed : Fault -> Text := fun f =>
+  fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" whyBroken f
+def failed : Fault -> Exit := fun e => exit (whyFailed e) HandledFailure
+def takeLast : Reply -> Option Reply -> Option Reply :=
+  fun x y => option (some x) (fun _ => y) y
+def noReply : Option Reply := none
+def last : List Reply -> Option Reply := fun xs => fold takeLast noReply xs
+def final : List Reply -> Text := fun xs => option "empty" text (last xs)
+def initial : List Reply -> Text := fun xs => fold (fun r _ => text r) "empty" xs
+def view : Replies -> Exit := fun r => fold (fun xs => exit (final xs) Success) failed r
+def headView : Replies -> Exit := fun r => fold (fun xs => exit (initial xs) Success) failed r
+def usageView : Replies -> Exit := fun r =>
+  fold (fun xs => exit (option "empty" (fun x =>
+    option "missing" (fun _ => "cached") (cachedRead (usage x))) (last xs)) Success) failed r
+def eventText : Event -> Text := fun e => fold (fun x => x) (fun x => x) (fun _ => "tool") e
+def notices : Summary -> Text := fun s => fold (fun e _ => eventText e) "quiet" (first s)
+def firstNotice : Journal -> Text := fun j =>
+  fold (fun s _ => notices s) "absent" (second j)
+def noSummary : Option Summary := none
+def lastNotice : Journal -> Text := fun j =>
+  option "absent" notices (fold (fun s acc => option (some s) (fun _ => acc) acc)
+    noSummary (second j))
+def allViews : Path (Prod (Prod Exit Exit) (Prod Text Text))
+  (pair (pair (view two) (headView two)) (pair (firstNotice whole) (lastNotice whole)))
+  (pair (pair (exit "水🚲" Success) (exit "B" Success)) (pair "tool" "quiet")) := refl
+def noArgs := inputLimits 0 (bytes 0)
+def nothing := entry noArgs (fun _ => map view zero)
+def askOne := entry noArgs (fun _ => map view reference)
+def justOne := entry noArgs (fun _ => map view exactlyOne)
+def stopOne := entry noArgs (fun _ => map view halt)
+def stopTwo := entry noArgs (fun _ => map view carry)
+def twice := entry noArgs (fun _ => map view double)
+def begin := entry noArgs (fun _ => map headView double)
+def cached := entry noArgs (fun _ => map usageView double)
+def thrice := entry noArgs (fun _ => map view triple)
+def stagger := entry noArgs (fun _ => map view delay)
+def same := entry noArgs (fun _ => map view equivalent)
+def longest := entry noArgs (fun _ => map view high)
+def startLog := entry noArgs (fun _ => map (fun j => exit (firstNotice j) Success) journal)
+def endLog := entry noArgs (fun _ => map (fun j => exit (lastNotice j) Success) journal)
+def nested := entry noArgs (fun _ => map (fun j => view (first j)) journal)
+def parallelL := entry noArgs (fun _ => map (fun t => view (first t)) twin)
+def parallelR := entry noArgs (fun _ => map (fun t => view (second t)) twin)
+def win := entry noArgs (fun _ => map view race)
+def restart := entry noArgs (fun _ => then double (fun _ => map view double))
+def dynamic : List Text -> Task Exit := fun xs =>
+  map view (converse bot (prompt (fold (fun s _ => s) "A" xs)) cap 2 loop)
+def input := entry (inputLimits 1 (bytes 16)) dynamic
+def codexDialog := entry noArgs (fun _ => map view (converse other a cap 2 loop))
+def acpDialog := entry noArgs (fun _ =>
+  map view (converse (Antigravity "fixture-a" ReadOnly) a cap 2 loop))
+def writeDialog := entry noArgs (fun _ =>
+  map view (converse (Pi "fixture-p" WorkspaceWrite) a cap 2 loop))
+
+-- Offline provider peers have real timers and the same checked views.
+def providerCap := limits (millis 1500) (bytes 16) (bytes 8) 6 (millis 30)
+def sessionTask := converse bot a providerCap 2 loop
+def liveShape := entry noArgs (fun _ => map view sessionTask)
+def usageShape := entry noArgs (fun _ => map usageView sessionTask)
+def stopShape := entry noArgs (fun _ =>
+  map view (converse bot a providerCap 3 (dialog stop unit)))
+def logShape := entry noArgs (fun _ =>
+  map (fun j => exit (lastNotice j) Success)
+    (watchDialog bot a providerCap 2 loop startEvents collect finish))
+def twoShapes := entry noArgs (fun _ => map (fun t => view (second t)) (both sessionTask sessionTask))
+def raceShapes := entry noArgs (fun _ => map view (first sessionTask sessionTask))
+def laterShape := entry noArgs (fun _ => then sessionTask (fun _ => map view sessionTask))
+def unsupportedTail := entry noArgs (fun _ => then (ask bot a providerCap)
+  (fun _ => map view (converse other a providerCap 2 loop)))
+def shortCap := limits (millis 25) (bytes 16) (bytes 8) 6 (millis 10)
+def expiryShape := entry noArgs (fun _ => map view (converse bot a shortCap 2 loop))

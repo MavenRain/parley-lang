@@ -1,0 +1,12 @@
+def sample := reply "next" (counts none none none none none)
+def machine := dialog (fun s r => some (pair (prompt (text r)) s)) unit
+def peek := option (prompt "stop") (fun x => first x) (step machine sample)
+def exposed := pair unit machine
+def agent := Pi "fixture-p" ReadOnly
+def cap := limits (millis 3) (bytes 4) (bytes 4) 1 (millis 1)
+def Replies := Result (List Reply) Fault
+def stored : Prod Unit (Dialog -> Task Replies) :=
+  pair unit (fun d => converse agent peek cap 2 d)
+def kept : Prod Unit (Dialog -> Task (Prod Replies (List Unit))) :=
+  pair unit (fun d => watchDialog agent peek cap 2 d unit (fun s _ => s) (fun _ _ => unit))
+def stopped := step (dialog (fun _ _ => none) unit) sample

@@ -1,0 +1,12 @@
+turn 1 bot a 0
+at 1 0 delta
+at 1 1 snap
+at 1 2 more
+at 1 3 tool
+at 1 3 okA
+at 1 4 lost
+turn 2 bot b 0
+at 2 0 more
+at 2 2 okB
+turn 3 bot c 0
+at 3 1 okC

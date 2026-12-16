@@ -37,6 +37,8 @@ static const char *const OP_NAMES[] = {
   [OP_TASK] = "Task", [OP_DONE] = "done", [OP_THEN] = "then",
   [OP_BOTH] = "both", [OP_RACE] = "first", [OP_WATCH] = "watch",
   [OP_TASK_CELL] = "taskCell",
+  [OP_DIALOG] = "Dialog", [OP_DIALOG_INTRO] = "dialog", [OP_STEP] = "step",
+  [OP_CONVERSE] = "converse", [OP_WATCH_DIALOG] = "watchDialog",
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -64,6 +66,8 @@ static const unsigned char OP_ARITY[] = {
   [OP_TEXT] = 0, [OP_APPEND] = 2, [OP_LENGTH] = 1, [OP_COMPARE] = 2, [OP_DECODE] = 2,
   [OP_TASK] = 1, [OP_DONE] = 2, [OP_THEN] = 2, [OP_BOTH] = 2,
   [OP_RACE] = 2, [OP_WATCH] = 6, [OP_TASK_CELL] = 2,
+  [OP_DIALOG] = 0, [OP_DIALOG_INTRO] = 3, [OP_STEP] = 2,
+  [OP_CONVERSE] = 5, [OP_WATCH_DIALOG] = 9,
 };
 
 int op_arity_ok(Op op, uint32_t argc) {
@@ -2167,6 +2171,7 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
       break;
     return transp_list(m, line, phi, base);
   case OP_TASK:
+  case OP_DIALOG:
     /* No point inspection across a nonconstant line of task types. */
     break;
   case OP_FAMILY:
@@ -2236,6 +2241,10 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_RACE:
   case OP_WATCH:
   case OP_TASK_CELL:
+  case OP_DIALOG_INTRO:
+  case OP_STEP:
+  case OP_CONVERSE:
+  case OP_WATCH_DIALOG:
   case OP_FIN_CASE:
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
@@ -3645,6 +3654,34 @@ static const Value *transp_glue(Machine *m, const Value *line, const Value *psi,
   return reduce_glue_elem(m, ga, 3);
 }
 
+/* In the context S, f, x the mapper is
+   fun x => pair (first x) (dialog f (second x)).
+   Keep the ordinary Option map on a neutral transition. Its closure
+   captures no history and does not run the next step. */
+static const Value *dialog_step(Machine *m, const Value *const *a) {
+  static const Core x = {.kind=CORE_VAR, .index=0};
+  static const Core f = {.kind=CORE_VAR, .index=1};
+  static const Core s = {.kind=CORE_VAR, .index=2};
+  static const Core *const one[] = {&x};
+  static const Core p = {.kind=CORE_OP, .op=OP_FIRST, .args=one, .argc=1};
+  static const Core seed = {.kind=CORE_OP, .op=OP_SECOND, .args=one, .argc=1};
+  static const Core *const intro[] = {&s, &f, &seed};
+  static const Core rest = {.kind=CORE_OP, .op=OP_DIALOG_INTRO, .args=intro, .argc=3};
+  static const Core *const pair[] = {&p, &rest};
+  static const Core body = {.kind=CORE_OP, .op=OP_PAIR, .args=pair, .argc=2};
+  const Value *d = a[0], *out;
+  if (blocked(m, d, OP_STEP, 0, 0, a, 2, &out)) return out;
+  if (!val_is(d, OP_DIALOG_INTRO)) return internal(m, "expected a Dialog");
+  const Value *run = apply_value(m, d->args[1], d->args[2]);
+  const Value *next = run ? apply_value(m, run, a[1]) : NULL;
+  if (!next || val_is(next, OP_NONE)) return next;
+  const Env *env = env_push(m, NULL, d->args[0]);
+  if (!env || !(env = env_push(m, env, d->args[1]))) return NULL;
+  const Value *mapper = val_closure(m, VAL_LAM, "next", NULL, env, &body);
+  const Value *args[] = {mapper, next};
+  return mapper ? reduce_map(m, CARRIER_OPTION, args, 2) : NULL;
+}
+
 static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, const Value *const *a, uint32_t n) {
   if (!op_instance_arity_ok(m, op, inst, n))
     return internal(m, "an operation with the wrong number of arguments");
@@ -3654,6 +3691,22 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_COMPARE:
   case OP_DECODE:
     return data_reduce(m, op, a, n);
+  case OP_STEP:
+    return dialog_step(m, a);
+  case OP_DIALOG_INTRO:
+    return task_data(m, a[0], 0) ? val_op(m, VAL_OP, op, inst, field, a, n) : NULL;
+  case OP_CONVERSE:
+  case OP_WATCH_DIALOG: {
+    const Value *summary = op == OP_WATCH_DIALOG ? a[8] : NULL;
+    if (summary && !task_data(m, summary, 0)) return NULL;
+    if (a[3]->kind != VAL_NAT || a[3]->nat)
+      return val_op(m, VAL_OP, op, inst, field, a, n);
+    /* Zero is a pure point even for an abstract dialog. */
+    const Value *nil = val_make(m, OP_NIL, 0, 0, NULL, NULL, NULL);
+    const Value *ok = dialog_result(m, nil, NULL);
+    if (summary) ok = val_make(m, OP_PAIR, 0, 2, ok, nil, NULL);
+    return val_make(m, OP_DONE, 0, 2, dialog_result_type(m, summary), ok, NULL);
+  }
   case OP_TASK_CELL:
     if (!val_is(a[0], OP_PAIR))
       return internal(m, "missing Task cell faces");
@@ -3670,6 +3723,7 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_BOTH:
   case OP_RACE:
   case OP_WATCH:
+  case OP_DIALOG:
   case OP_TEXT:
   case OP_NAT:
   case OP_FIN:
@@ -4883,10 +4937,19 @@ static void print_value(Printer *p, const Value *v, int atom) {
   }
   p->depth++;
   while (is_chain(v) && !p->full) {
-    uint32_t count = v->argc - 1u;
+    /* The seed type precedes dialog's transition. The summary type
+       follows watchDialog's terminal handler. Both are inferred. */
+    uint32_t last = v->argc - 1u - (v->op == OP_WATCH_DIALOG);
+    uint32_t count = last;
     /* Diagnostics may describe the syntax. An output observation,
        including one nested inside a pair or path, cannot expose it. */
-    if (p->output && v->op >= OP_DONE && v->op <= OP_TASK_CELL) {
+    if (p->output && v->op == OP_DIALOG_INTRO) {
+      diag_fail(p->m->diag, "TASK_COHERENCE", p->m->def, "use step to observe a Dialog");
+      p->full = 1;
+      break;
+    }
+    if (p->output && ((v->op >= OP_DONE && v->op <= OP_TASK_CELL) ||
+                      v->op == OP_CONVERSE || v->op == OP_WATCH_DIALOG)) {
       diag_fail(p->m->diag, "TASK_COHERENCE", p->m->def, "use mock to observe a Task result");
       p->full = 1;
       break;
@@ -4910,12 +4973,12 @@ static void print_value(Printer *p, const Value *v, int atom) {
       }
     }
     /* The value type of mapGet and mapSet is inferred by the surface form. */
-    for (i = 0; i < count; i++) {
+    for (i = v->op == OP_DIALOG_INTRO; i < count; i++) {
       put(p, " ");
       print_value(p, v->args[i], 1);
     }
     put(p, " ");
-    v = v->args[v->argc - 1u];
+    v = v->args[last];
     atom = 1;
   }
     print_other(p, v, atom);

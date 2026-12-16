@@ -1,0 +1,7 @@
+-- These five spellings were all ordinary program names in format 1.
+def Dialog := Nat
+def dialog : Dialog -> Dialog := fun x => x
+def step := dialog 7
+def converse := step
+def watchDialog := converse
+def spelling : Path (Prod Dialog Dialog) (pair step watchDialog) (pair 7 7) := refl

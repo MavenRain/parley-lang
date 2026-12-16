@@ -3,6 +3,63 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S8 on AArch64 Darwin
+
+The gate adds the [dialog laws](../test/s8/dialog.lang),
+[turns](../test/s8/turns.lang) and [refusals](../test/s8/expect.txt).
+The [source oracle](../test/tasktool.c) ran 424 evaluations with
+3580 assertions. Three guarded machines agree through fuel 64 on
+success and on a last-turn fault. The checks include zero opens,
+one-turn agreement with `ask`, early stops, a delayed Reply state,
+overlapping sessions, host failure and cancellation. Two CLI
+observations succeed. Four attempts to print private or residual
+descriptions fail.
+
+| Offline checks per engine | Node v23.10.0 | Deno 2.9.8 |
+|---|---:|---:|
+| [Dialog images](../test/s8/workflow.mjs) | 20 | 20 |
+| Source results compared | 73 | 73 |
+| Workflow assertions | 686 | 686 |
+| [Provider fixture images](../test/s8/sessions.mjs) | 12 | 12 |
+| Provider session assertions | 237 | 237 |
+| [Pi serial pipe checks](../test/s8/transport.mjs) | 61 | 61 |
+| Live provider prompts | 0 | 0 |
+
+The fixtures split UTF-8 at byte boundaries and check that a new
+lease cannot accept a previous terminal. They cover idle and busy
+sessions, late opens, loss of history, changed requests, deadlines,
+overflow and independent collectors. The byte scanner rejected all
+4646 single-byte mutants and 4646 strict prefixes of `startLog` in
+addition to the 6141 of each for S6.
+
+[Storage](../test/dbtool.c) refused 32 new initial admissions and
+round-tripped four programs. The S8 group ran 99 commands with 45
+expected refusals and 2858 assertions. Switching the transition
+branch gives the same bytes and keys as rebuilding the graph.
+Updates that break a guard, law, observer scope, interference check
+or workflow bound roll back.
+The older group still passed 1070 commands with 424 expected refusals,
+31179 assertions and the four independent key vectors.
+
+The [MCP pipe test](../test/mcptool.c) received 208 replies with
+1266 assertions. It checks all nine tools, independent requests,
+malformed input, failed updates and equality with a CLI build.
+[Protocol limits](../test/mcpbounds.c) exercised seven handler calls
+with 7736 assertions. Each test uses disposable storage or memory.
+
+The committed S7 controls below remain in the gate, including 84901
+C assertions in the workflow harness. The extra S8 results above are
+reported separately. The scalar and S6 engine comparisons still cover
+2239 and 19541 source results respectively per engine.
+
+Outside the gate the installed [Pi SDK test](../test/s7/pi-sdk.mjs)
+intercepted two single-turn requests and both turns of a serial
+session on each engine. The OS denied writes and network access.
+The [local package peers](../test/s7/packages.mjs) and
+[macOS preflight refusals](../test/s7/macos.mjs) also passed on
+both engines. None received a live grant. Remote policy, latency,
+billing and cancellation remain unmeasured.
+
 ## S7 on AArch64 Darwin
 
 `make check-providers` is part of `make check`. It needs no provider

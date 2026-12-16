@@ -1,0 +1,3 @@
+def d := dialog (fun s r => some (pair (prompt (text r)) s)) unit
+def bad : (r : Reply) -> Path (Option (Prod Prompt Dialog)) (step d r) none :=
+  fun r => refl

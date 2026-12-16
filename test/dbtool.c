@@ -1712,7 +1712,183 @@ static void data_replay(void) {
   current = "storage";
 }
 
-int main(void) {
+static void dialog_replay(void) {
+  data_programs(8, 4, 32);
+  current = "S8 productivity without a Task";
+  batch("def color := red\n"
+        "def halt : Option (Prod Prompt Unit) := none\n"
+        "def more := some (pair (prompt \"again\") unit)\n"
+        "def f : Unit -> Reply -> Option (Prod Prompt Unit) := fun _ _ => fold halt more halt color\n"
+        "def d := dialog f unit\n", NULL);
+  save();
+  batch("def color : Color := hcomp Color i0 (fun (i : I) => []) red\n", "TASK_BOUND");
+  contains(fault, "\"d\"");
+  compare(db, copy);
+  fresh();
+  current = "S8 transition read after selecting a new branch";
+  const char *branches =
+    "def former := prompt \"old\"\n"
+    "def latter := prompt \"new\"\n"
+    "def keep : Unit -> Reply -> Option (Prod Prompt Unit) := fun s _ => some (pair former s)\n"
+    "def change : Unit -> Reply -> Option (Prod Prompt Unit) := fun s _ => some (pair latter s)\n"
+    "def route := dialog (flagIf useOld keep change) unit\n";
+  char graph[640];
+  snprintf(graph, sizeof graph, "def useOld := flagYes\n%s", branches);
+  batch(graph, NULL);
+  batch("def useOld := flagNo\n", NULL);
+  snprintf(graph, sizeof graph, "def useOld := flagNo\n%s", branches);
+  rebuilt(graph);
+  save();
+  batch("def latter : Prompt := hcomp Prompt i0 (fun (i : I) => []) (prompt \"new\")\n", "TASK_BOUND");
+  contains(fault, "\"route\"");
+  compare(db, copy);
+  fresh();
+  current = "S8 transitive guard inside a pair";
+  batch("def tint := red\n"
+        "def shade : Unit -> Color := fun _ => tint\n"
+        "def box := pair unit (dialog (fun _ _ => none) (shade unit))\n", NULL);
+  save();
+  batch("def tint : Color := hcomp Color i0 (fun (i : I) => []) red\n", "TASK_BOUND");
+  contains(fault, "\"box\"");
+  compare(db, copy);
+  batch("def tint := green\n", NULL);
+  rebuilt("def tint := green\n"
+          "def shade : Unit -> Color := fun _ => tint\n"
+          "def box := pair unit (dialog (fun _ _ => none) (shade unit))\n");
+  fresh();
+  current = "S8 closed dialog state and retained observer scope";
+  batch("def Slot : Type 0 := Unit\n"
+        "def machine : Slot -> Dialog := fun s => dialog (fun x _ => none) s\n", NULL);
+  save();
+  batch("def Slot : Type 0 := Option (Task Unit)\n", "DB_CONVERSION");
+  contains(fault, "\"machine\"");
+  compare(db, copy);
+  fresh();
+  batch("def Slot : Type 0 := Unit\n"
+        "def cap := limits (millis 5) (bytes 8) (bytes 4) 1 (millis 1)\n"
+        "def d := dialog (fun _ _ => none) unit\n"
+        "def collect : Slot -> Task (Prod (Result (List Reply) Fault) (List Slot)) := fun s =>\n"
+        "  watchDialog (Pi \"m\" ReadOnly) (prompt \"input\") cap 0 d s (fun x _ => x) (fun x _ => x)\n",
+        NULL);
+  save();
+  batch("def Slot : Type 0 := Dialog\n", "DB_CONVERSION");
+  contains(fault, "\"collect\"");
+  compare(db, copy);
+  fresh();
+  current = "S8 dialog, task and dependent bounds";
+  const char *stem =
+    "def cap := limits (millis 10) (bytes 12) (bytes 4096) events (millis 3)\n"
+    "def p := prompt \"p\"\n"
+    "def a := Codex \"fixture-c\" mode\n"
+    "def next : Unit -> Reply -> Option (Prod Prompt Unit) := fun s r => some (pair p s)\n"
+    "def d := dialog next unit\n"
+    "def sample := reply \"x\" (counts none none none none none)\n"
+    "def law : Path (Option (Prod Prompt Dialog)) (step d sample) (some (pair p d)) := refl\n"
+    "def t := converse a p cap fuel d\n"
+    "def w := watchDialog a p cap fuel d unit (fun s _ => s) (fun _ r => r)\n"
+    "def sameW : Path (Task (Prod (Result (List Reply) Fault) (List (Result Reply Fault)))) w w := refl\n"
+    "def joined := both t w\n";
+  char buf[1600];
+  snprintf(buf, sizeof buf, "def fuel := 1\ndef events := 1\ndef mode := ReadOnly\n%s", stem);
+  batch(buf, NULL);
+  query("type", "law");
+  contains(result, "dialog (fun");
+  require(!strstr(result, "dialog Unit"), "dialog state type is implicit");
+  query("type", "sameW");
+  contains(result, "watchDialog");
+  require(!strstr(result, ") (Result Reply Fault))"), "summary type is implicit");
+  expect("SELECT count(*) FROM name JOIN def USING(key) WHERE name='d'"
+         " AND hex(type)='01010A4C000000'", 1);
+  batch("def fuel := 3\ndef events := 4\n", NULL);
+  snprintf(buf, sizeof buf, "def fuel := 3\ndef events := 4\ndef mode := ReadOnly\n%s", stem);
+  rebuilt(buf);
+  save();
+  batch("def fuel := 33\n", "TASK_BOUND");
+  contains(fault, "\"joined\"");
+  compare(db, copy);
+  batch("def fuel := 65\n", "TASK_BOUND");
+  compare(db, copy);
+  batch("def mode := WorkspaceWrite\n", "TASK_INTERFERENCE");
+  compare(db, copy);
+  batch("def events := 4096\ndef fuel := 16\n", "TASK_BOUND");
+  compare(db, copy);
+  batch("def next : Unit -> Reply -> Option (Prod Prompt Unit) := fun _ _ => none\n",
+        "PATH_END");
+  compare(db, copy);
+  batch("def fuel := 0\ndef mode := WorkspaceWrite\n", NULL);
+  snprintf(buf, sizeof buf, "def fuel := 0\ndef events := 4\ndef mode := WorkspaceWrite\n%s", stem);
+  rebuilt(buf);
+  query("refs", "sameW");
+  require(!strstr(result, "\"p\""), "zero fuel drops the endpoint-only prompt");
+  batch("def fuel := 2\ndef mode := ReadOnly\n", NULL);
+  snprintf(buf, sizeof buf, "def fuel := 2\ndef events := 4\ndef mode := ReadOnly\n%s", stem);
+  rebuilt(buf);
+  query("refs", "sameW");
+  contains(result, "\"p\"");
+  fresh();
+  current = "endpoint reads appear under a binder";
+  const char *under =
+    "def cap := limits (millis 8) (bytes 12) (bytes 4) 1 (millis 2)\n"
+    "def p := prompt \"next\"\n"
+    "def transition : Unit -> Reply -> Option (Prod Prompt Unit) := fun s _ => some (pair p s)\n"
+    "def call := converse (Pi \"fixture\" ReadOnly) (prompt \"first\") cap turns (dialog transition unit)\n"
+    "def walk : (x : Unit) -> Path (Task (Result (List Reply) Fault)) call call := fun x => refl\n";
+  snprintf(buf, sizeof buf, "def turns := 0\n%s", under);
+  batch(buf, NULL);
+  batch("def turns := 2\n", NULL);
+  snprintf(buf, sizeof buf, "def turns := 2\n%s", under);
+  rebuilt(buf);
+  query("refs", "walk");
+  contains(result, "\"p\"");
+  batch("def turns := 0\n", NULL);
+  snprintf(buf, sizeof buf, "def turns := 0\n%s", under);
+  rebuilt(buf);
+  fresh();
+  current = "S8 dialog Entry resource replay";
+  batch("def n := 1\n"
+        "def cap := limits (millis 12) (bytes 16) (bytes 65536) 256 (millis 1)\n"
+        "def q := prompt \"q\"\n"
+        "def f : Unit -> Reply -> Option (Prod Prompt Unit) := fun s _ => some (pair q s)\n"
+        "def t := converse (Pi \"demo\" ReadOnly) q cap n (dialog f unit)\n"
+        "def main := entry (inputLimits 0 (bytes 0)) "
+        "(fun _ => then t (fun _ => done (exit \"ok\" Success)))\n", NULL);
+  save();
+  batch("def n := 2\n", "WASM_RESERVE");
+  contains(fault, "\"main\"");
+  compare(db, copy);
+  fresh();
+  current = "S8 session storage counts against the Task quota";
+  batch("def fuel := 31\n"
+        "def cap := limits (millis 10) (bytes 1) (bytes 4095) 4096 (millis 3)\n"
+        "def q := prompt \"q\"\n"
+        "def d := dialog (fun s _ => some (pair q s)) unit\n"
+        "def t := converse (Pi \"demo\" ReadOnly) q cap fuel d\n", NULL);
+  save();
+  batch("def fuel := 32\n", "TASK_BOUND");
+  contains(fault, "\"t\"");
+  compare(db, copy);
+  fresh();
+  current = "S8 dialog fold demand after changing the accumulator";
+  batch("def p := prompt \"x\"\n"
+        "def cap := limits (millis 5) (bytes 8) (bytes 4) 1 (millis 1)\n"
+        "def d := dialog (fun s _ => some (pair p s)) unit\n"
+        "def duplicate : Reply -> List Reply -> List Reply := fun r xs => cons r (cons r xs)\n"
+        "def grow : Reply -> List Reply -> List Reply := fun r xs => cons r xs\n"
+        "def empty : List Reply := []\n"
+        "def view : List Reply -> Exit := fun xs =>\n"
+        "  exit (fold (fun r _ => text r) \"\" (fold grow empty xs)) Success\n"
+        "def main := entry (inputLimits 0 (bytes 0)) (fun _ =>\n"
+        "  map (fun rs => fold view (fun _ => exit \"\" HandledFailure) rs)\n"
+        "  (converse (Pi \"p\" ReadOnly) p cap 4 d))\n", NULL);
+  save();
+  batch("def grow : Reply -> List Reply -> List Reply := fun r xs => fold duplicate [r] xs\n",
+        "REFUSE_RESIDUAL");
+  contains(fault, "\"main\"");
+  compare(db, copy);
+  fresh();
+}
+
+int main(int argc, char **argv) {
   require(mkdtemp(dir) != NULL, "private database directory");
   file_path(db, "parley.db");
   file_path(src, "input.lang");
@@ -1720,6 +1896,13 @@ int main(void) {
   file_path(other, "other.db");
   file_path(out, "stdout");
   file_path(err, "stderr");
+  if (argc == 2 && !strcmp(argv[1], "s8")) {
+    dialog_replay();
+    require(!unlink(out) && !unlink(err) && !unlink(copy) && !rmdir(dir), "S8 cleanup");
+    printf("S8 storage: %d commands, %d expected refusals, %d assertions, 0 failures\n",
+           runs, refusals, assertions);
+    return 0;
+  }
   identity();
   graph();
   capacity();

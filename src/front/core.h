@@ -96,6 +96,11 @@ typedef enum {
   OP_RACE,        /* first on tasks, distinct from product projection */
   OP_WATCH,
   OP_TASK_CELL,   /* a checked pair of faces and an interval */
+  OP_DIALOG,      /* guarded description, never a session handle */
+  OP_DIALOG_INTRO, /* closed state type, transition and seed */
+  OP_STEP,
+  OP_CONVERSE,
+  OP_WATCH_DIALOG, /* also retains the checked summary type for zero fuel */
 } Op;
 
 typedef enum {

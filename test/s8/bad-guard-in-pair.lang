@@ -1,0 +1,3 @@
+-- The introduction is checked even inside a pair with no Task consumer.
+def shade : Color := hcomp Color i0 (fun (i : I) => []) green
+def bad := pair (dialog (fun _ _ => none) shade) unit

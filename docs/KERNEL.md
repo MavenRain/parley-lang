@@ -127,6 +127,11 @@ transport in `test/s2/ua-swap.lang` and the replay cases in
   A structural fold consumes the finite walk. The generated bisimulation
   proof uses induction on positions and function extensionality.
   All generated definitions recheck. No unguarded corecursion is exposed.
+- The built-in [Dialog](DIALOG.md) packages a transition and a seed of
+  closed data type. A step on a Reply reduces to an Option map. Only
+  the successful arm wraps the residual state. A neutral transition
+  retains the map, so the same equation computes under binders. An
+  observation never unfolds the rest of the dialog.
 - Ordinary recursion is unavailable. Folds consume structure, List
   unfold consumes a limit and cocell observations take finite walks.
   The source evaluator delays unused computations. At lowering, a

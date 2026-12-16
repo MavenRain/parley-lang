@@ -11,6 +11,7 @@ static Arena arena;
 static Machine m;
 static Diag diag;
 static unsigned worlds, runs, assertions;
+static uint64_t observed_ticks;
 static const char *subject, *schedule;
 
 static void require(int ok, const char *why) {
@@ -70,6 +71,7 @@ static MockReport run(const char *name, const char *world, const Value *want) {
   ++runs;
   require(task_budget(&m, i, &b) && b.wall_ms, "static budget");
   require(mock_run(&m, i, &b, world, strlen(world), 0, NULL, &report), "run");
+  observed_ticks = EVAL_FUEL_STEPS - m.fuel;
   require(!diag.set && report.result && conv_values(&m, 0, report.result, want), "typed result");
   require(report.started == report.terminals + report.cancelled && report.started <= b.prompts,
           "exactly one disposition per logical turn");
@@ -424,6 +426,175 @@ static void review_regressions(void) {
   arena_release(&arena);
 }
 
+static MockReport dialog_run(const char *name, const char *world, const Value *want,
+                             unsigned prompts, unsigned sessions, unsigned steps) {
+  MockReport r = run(name, world, want);
+  require(r.started == prompts && r.opened == sessions && r.closed == sessions,
+          "one private session for each nonempty invocation");
+  require(r.steps == steps && r.reused == prompts - sessions,
+          "only a successful nonfinal reply may drive a step");
+  return r;
+}
+
+/* Check the entire permitted fuel interval. One residual toggles a
+   private bit and the other carries Unit. Neither can inspect the world. */
+static void finite_walks(void) {
+  const char *program =
+    "def bot := Pi \"fixture-p\" ReadOnly\n"
+    "def a := prompt \"A\"\ndef b := prompt \"B\"\n"
+    "def cap := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)\n"
+    "def u := reply \"B\" (counts (some 0) none none none none)\n"
+    "def v := reply \"A\" (counts none (some 1) none none none)\n"
+    "def U := Ok Reply Fault u\ndef V := Ok Reply Fault v\n"
+    "def lost := Err Reply Fault (Broken LostSession)\n"
+    "def tail := Err (List Reply) Fault (Broken LostSession)\n"
+    "def simple : Unit -> Reply -> Option (Prod Prompt Unit) :=\n"
+    "  fun s r => some (pair (prompt (text r)) s)\n"
+    "def next : Unit -> Reply -> Option (Prod Prompt Unit) :=\n"
+    "  fun s r => some (pair (prompt (text r)) (flagIf flagNo s s))\n"
+    "def flip : Flag -> Reply -> Option (Prod Prompt Flag) :=\n"
+    "  fun s r => some (pair (prompt (text r)) (flagIf s flagNo flagYes))\n"
+    "def left := converse bot a cap %u (dialog next unit)\n"
+    "def right := converse bot a cap %u (dialog flip flagNo)\n"
+    "def fast := converse bot a cap %u (dialog simple unit)\n"
+    "def wanted := Ok (List Reply) Fault [%s]\n";
+  char source[2048], replies[256] = "", world[4096] = "";
+  size_t used = 0;
+  for (unsigned n = 0; n <= TASK_PROMPTS_MAX; ++n) {
+    if (n) {
+      strcat(replies, n == 1 ? "u" : n % 2 ? ",u" : ",v");
+      int w = snprintf(world + used, sizeof world - used,
+                       "turn %u bot %c 0\nat %u 1 %c\n", n, n % 2 ? 'a' : 'b',
+                       n, n % 2 ? 'U' : 'V');
+      require(w > 0 && (size_t)w < sizeof world - used, "world buffer");
+      used += (size_t)w;
+    }
+    int k = snprintf(source, sizeof source, program, n, n, n, replies);
+    require(k > 0 && (size_t)k < sizeof source, "source buffer");
+    load_source("finite observations", source);
+    const Value *want = value("wanted");
+    unsigned sessions = n != 0;
+    MockReport simple = dialog_run("fast", world, want, n, sessions, n - sessions);
+    uint64_t ticks = observed_ticks;
+    MockReport x = dialog_run("left", world, want, n, sessions, n - sessions);
+    MockReport y = dialog_run("right", world, want, n, sessions, n - sessions);
+    require(x.finished == y.finished && x.settled == y.settled && x.events == y.events &&
+            x.charged_ms == y.charged_ms, "same finite schedule");
+    require(simple.finished == y.finished && simple.settled == y.settled &&
+            simple.events == y.events && simple.charged_ms <= y.charged_ms &&
+            simple.charged_ms == simple.settled + 2 + 2*n + (ticks + 999u)/1000u &&
+            y.charged_ms == y.settled + 2 + 2*n + (observed_ticks + 999u)/1000u,
+            "same observations with each evaluator charge");
+    if (n) {
+      char last = world[used-2];
+      strcpy(world + used-2, "lost\n");
+      dialog_run("left", world, value("tail"), n, 1, n-1);
+      dialog_run("right", world, value("tail"), n, 1, n-1);
+      dialog_run("fast", world, value("tail"), n, 1, n-1);
+      world[used-2] = last;
+      world[used-1] = '\n';
+      world[used] = 0;
+    }
+    arena_release(&arena);
+  }
+}
+
+static void dialogs(void) {
+  runs = assertions = 0;
+  finite_walks();
+  load_program("test/s8/turns.lang");
+  const char *single = "turn 1 bot a 0\nat 1 2 okA\n";
+  const char *two = "turn 1 bot a 0\nat 1 2 okA\nturn 2 bot b 0\nat 2 1 okB\n";
+  const char *three = "turn 1 bot a 0\nat 1 0 delta\nat 1 1 snap\nat 1 2 more\n"
+                      "at 1 3 tool\nat 1 3 okA\nat 1 4 lost\nturn 2 bot b 0\n"
+                      "at 2 0 more\nat 2 2 okB\nturn 3 bot c 0\nat 3 1 okC\n";
+  dialog_run("zero", "", value("empty"), 0, 0, 0);
+  dialog_run("halt", single, value("one"), 1, 1, 1);
+  dialog_run("carry", two, value("two"), 2, 1, 2);
+  dialog_run("delay", "turn 1 bot a 0\nat 1 1 okA\nturn 2 bot c 0\nat 2 1 okB\n"
+             "turn 3 bot b 0\nat 3 1 okC\n", value("three"), 3, 1, 2);
+  dialog_run("double", two, value("two"), 2, 1, 1);
+  MockReport t = dialog_run("triple", three, value("three"), 3, 1, 2);
+  MockReport u = dialog_run("equivalent", three, value("three"), 3, 1, 2);
+  MockReport v = dialog_run("journal", three, value("whole"), 3, 1, 2);
+  require(t.events == 5 && t.finished == 6 && t.stamp == 3 && !t.preview.len &&
+          u.events == t.events && u.finished == t.finished && u.stamp == t.stamp &&
+          v.events == t.events && v.finished == t.finished && v.stamp == t.stamp,
+          "bisimulation, notice order, terminal cut and preview reset");
+  const char *worlds[] = {single, "turn 1 bot a 0\nat 1 2 refused\n",
+    "turn 1 bot a 0\nat 1 2 lost\n", "turn 1 bot a 0\nat 1 2 abort\n",
+    "turn 1 bot a 99\nat 1 10 okA\n", "turn 1 bot a 99\nat 1 1 large\n",
+    "turn 1 bot a 99\nat 1 1 delta\nat 1 1 wide\nat 1 2 okA\n"};
+  const char *results[] = {"one", "firstFail", "tailFail", "cancelled", "expired",
+                           "overflow", "overflow"};
+  for (size_t i = 0; i < sizeof worlds / sizeof *worlds; ++i) {
+    const Value *want = value(results[i]);
+    MockReport x = dialog_run("exactlyOne", worlds[i], want, 1, 1, 0);
+    MockReport y = run("reference", worlds[i], want);
+    require(x.finished == y.finished && x.stamp == y.stamp && x.settled == y.settled &&
+            x.charged_ms == y.charged_ms && x.events == y.events, "one-turn ask law");
+    if (i) dialog_run("triple", worlds[i], want, 1, 1, 0);
+  }
+  dialog_run("journal", worlds[6], value("short"), 1, 1, 0);
+  dialog_run("journal", "turn 1 bot a 0\nat 1 0 delta\nat 1 1 snap\nat 1 2 more\n"
+             "at 1 3 tool\nat 1 3 okA\nat 1 4 lost\nturn 2 bot b 0\n"
+             "at 2 0 snap\nat 2 2 lost\nat 2 2 okB\n", value("cut"), 2, 1, 1);
+  dialog_run("triple", "turn 1 bot a 0\nat 1 2 okA\nturn 2 bot b 0\nat 2 1 lost\n",
+             value("tailFail"), 2, 1, 1);
+  dialog_run("triple", "turn 1 bot a 0\nat 1 2 okA\nturn 2 bot b 0\nat 2 1 refused\n",
+             value("firstFail"), 2, 1, 1);
+  dialog_run("triple", "turn 1 bot a 0\nat 1 2 okA\nturn 2 bot b 23\nat 2 10 okB\n",
+             value("expired"), 2, 1, 1);
+  dialog_run("triple", "turn 1 bot a 0\nat 1 2 okA\nturn 2 bot b 0\nat 2 1 large\n",
+             value("overflow"), 2, 1, 1);
+  dialog_run("twin", "turn 1 bot a 0\nat 1 6 okA\nturn 2 bot a 0\nat 2 2 okB\n"
+             "turn 3 bot b 0\nat 3 1 okB\nturn 4 bot c 0\nat 4 3 okC\n",
+             pair(value("two"), value("otherTwo")), 4, 2, 2);
+  t = dialog_run("race", "turn 1 bot a 9\nat 1 6 okA\nturn 2 other c 0\nat 2 1 okA\n",
+                 value("one"), 2, 2, 0);
+  require(t.cancelled == 1 && t.terminals == 1 && t.settled == 4, "cancel before step");
+  t = dialog_run("race", "turn 1 bot a 0\nat 1 1 okA\nturn 2 other c 0\nat 2 2 okA\n"
+                 "turn 3 bot b 9\nat 3 3 okB\n", value("one"), 3, 2, 1);
+  require(t.cancelled == 1 && t.terminals == 2 && t.settled == 5, "cancel a reused turn");
+  TaskBudget budget;
+  require(task_budget(&m, id("high"), &budget) && budget.prompts == 64 &&
+          budget.wall_ms == 20002 + 64 * 19 && budget.events == 256 &&
+          budget.event_bytes == 1024 && budget.reply_bytes == 768 &&
+          budget.session_bytes == 64u * 65536u + 768u, "all turn capacities");
+  require(task_budget(&m, id("exactlyOne"), &budget) && !budget.session_bytes &&
+          budget.prompts == 1 && budget.reply_bytes == 12, "fresh ask envelope");
+  require(task_budget(&m, id("after"), &budget) && budget.writes && budget.prompts == 4,
+          "serial permission change");
+  require(task_budget(&m, id("zero"), &budget) && !budget.prompts && !budget.events &&
+          !budget.reply_bytes && !budget.session_bytes && !budget.writes &&
+          budget.wall_ms == 20002, "zero budget");
+  uint32_t serial = id("double");
+  subject = "double";
+  require(task_budget(&m, serial, &budget), "two-turn budget");
+  budget.wall_ms = 10;
+  schedule = "turn 1 bot a 3\nat 1 10 okA\n";
+  int closed = !mock_run(&m, serial, &budget, schedule, strlen(schedule), 0, NULL, &t) &&
+               diag.set && !strcmp(diag.code, "TASK_BOUND") &&
+               t.opened == 1 && t.closed == 1 && t.started == 1 && !t.steps;
+  diag_init(&diag);
+  require(task_budget(&m, serial, &budget), "restore checked budget");
+  --budget.session_bytes;
+  int reserved = !mock_run(&m, serial, &budget, two, strlen(two), 0, NULL, &t) &&
+                 diag.set && !strcmp(diag.code, "TASK_BOUND") && !t.opened && !t.started;
+  require(closed, "release the session on host cleanup failure");
+  require(reserved, "refuse an undersized session reservation before dispatch");
+  diag_init(&diag);
+  uint32_t i = id("twin");
+  schedule = "turn 1 bot a 0\nat 1 0 okA\nturn 2 bot a 0\nat 2 8 okB\n";
+  require(task_budget(&m, i, &budget) &&
+          !mock_run(&m, i, &budget, schedule, strlen(schedule), 0, NULL, &t) &&
+          diag.set && !strcmp(diag.code, "MOCK_WORLD") && t.opened == 2 && t.closed == 2 &&
+          t.started == 2 && t.terminals == 1 && t.cancelled == 1,
+          "close the advancing and suspended sessions on host failure");
+  arena_release(&arena);
+  printf("S8 mock: %u completed evaluations, %u assertions\n", runs, assertions);
+}
+
 int main(void) {
   stream();
   settlement();
@@ -433,5 +604,6 @@ int main(void) {
   grid();
   require(worlds == 1296 && runs >= 7u * worlds, "grid coverage");
   printf("S5 mock: %u grid worlds, %u completed evaluations, %u assertions\n", worlds, runs, assertions);
+  dialogs();
   return 0;
 }

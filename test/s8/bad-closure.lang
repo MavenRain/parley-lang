@@ -1,0 +1,2 @@
+def id : Reply -> Reply := fun r => r
+def bad := dialog (fun _ _ => none) id

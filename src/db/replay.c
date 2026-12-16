@@ -46,7 +46,7 @@ static int arithmetic(Store *s, const Core *t, const Env *env, uint32_t level) {
   if (!arithmetic(s, t->a, env, level) || !arithmetic(s, t->b, body, next)) return 0;
   for (uint32_t i = 0; i < t->argc; ++i)
     if (!arithmetic(s, t->args[i], env, level)) return 0;
-  if (!data_premise(m, t, env)) return 0;
+  if (!data_premise(m, t, env, level)) return 0;
   if (t->kind == CORE_OP && (t->op == OP_NAT_ADD || t->op == OP_NAT_MUL) &&
       t->args[2]->kind == CORE_OP && t->args[2]->op == OP_FITS) {
     const Value *x = eval_core(m, env, t->args[0]);
@@ -65,6 +65,41 @@ static int is_law(Machine *m, const Value *type) {
   return type && type->kind == VAL_PATHP;
 }
 
+/* An outer refl is regenerated from its left endpoint. Quoting that
+   endpoint can demand a different closure after a dependency changes.
+   Keep all other premises in their original order and collect the
+   endpoint reads again, including names absent from the new Core. */
+static int replay_law(Store *s, Node *n, DefInfo *d) {
+  Machine *m = &s->m;
+  if (!d->reflexivity || n->kind != 1) return replay_endpoints(m, d);
+  uint32_t kept = 0;
+  for (uint32_t j = 0; j < m->read_count; ++j) {
+    uint32_t i = s->order[j];
+    unsigned role = s->uses[i];
+    if ((role & USE_ENDPOINT) && !(role & (USE_CONVERSION | USE_ARITHMETIC | USE_ANNOTATION)))
+      s->uses[i] = 0;
+    else s->order[kept++] = i;
+  }
+  m->read_count = kept;
+  for (uint32_t i = 0; i < n->start.def; ++i) s->uses[i] &= ~USE_ENDPOINT;
+
+  /* The stored type has opaque, possibly cached endpoints. Use the
+     same fresh annotation as the original endpoint check. */
+  DefInfo fresh = *d;
+  fresh.type = eval_core(m, NULL, d->annotation);
+  if (!fresh.type || m->diag->set) return 0;
+  unsigned char saved = m->reading;
+  m->reads = s->uses;
+  m->reading = USE_ENDPOINT;
+  int ok = replay_endpoints(m, &fresh);
+  m->reading = saved;
+  m->reads = NULL;
+  if (!ok) return 0;
+  d->body = fresh.body;
+  d->value = NULL;
+  return 1;
+}
+
 static int replay(Store *s, Node *n, DefInfo *d, int law) {
   Machine *m = &s->m;
   const Value *type = d->type;
@@ -81,7 +116,7 @@ static int replay(Store *s, Node *n, DefInfo *d, int law) {
     if (!old || !conv_values(m, 0, old, type))
       return db_error(s, "DB_CONVERSION", "the declared type changed under normalization");
   }
-  if (law && !replay_endpoints(m, d))
+  if (law && !replay_law(s, n, d))
     return db_error(s, "PATH_END", "could not replay the path endpoints");
   if (n->replay & USE_ENDPOINT) {
     while (t && t->kind == CORE_LAM) t = t->b;
@@ -113,12 +148,14 @@ static int check_conversions(Store *s, Node *n) {
 /* Verify conversion and arithmetic premises before decode_node evaluates
    d->annotation, so a broken premise reports DB_CONVERSION or REFUSE_TRAP
    rather than hitting an evaluator INTERNAL assertion. */
-int replay_precheck(Store *s, Node *n) {
+int replay_precheck(Store *s, Node *n, int dialog) {
   if (!n->replay) return 1;
   if ((n->replay & USE_CONVERSION) && !check_conversions(s, n)) return 0;
   if (n->kind != 1 && (n->replay & ~USE_REFERENCE))
     return db_error(s, "DB_CONVERSION", "the changed value affects a cell signature");
-  if (n->replay & USE_ARITHMETIC) {
+  /* A transition may start using a different captured value. Recheck
+     it even for a transitive change through a plain reference. */
+  if ((n->replay & USE_ARITHMETIC) || dialog) {
     Machine *m = &s->m;
     for (uint32_t j = 0; j < n->size.def; ++j) {
       DefInfo *d = &m->defs[n->start.def + j];

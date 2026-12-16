@@ -6,11 +6,18 @@
 /* The path schemata admit small type variables. A concrete observer
    must also satisfy this check after every substitution, with open=0. */
 int task_data(Machine *m, const Value *type, int open);
+int dialog_value(Machine *m, const Value *value, uint32_t level);
 
 #define TASK_PROMPTS_MAX 64u
 #define TASK_DEPTH_MAX 256u
 #define TASK_NODES_MAX 8192u
 #define TASK_STORAGE_MAX (512u * 1024u * 1024u)
+
+/* The mock uses a virtual clock. Charge one microsecond per available
+   evaluator tick and one millisecond each for launch and shutdown.
+   A turn reserves a setup tick, a terminal tick and one ms per notice.
+   Real adapters need an independently verified host envelope. */
+#define TASK_FIXED_MS (2u + (EVAL_FUEL_STEPS + 999u) / 1000u)
 
 typedef struct {
   uint32_t turn_ms, reply_bytes, event_bytes, events, cleanup_ms;
@@ -20,6 +27,8 @@ typedef struct {
   uint32_t prompts, wall_ms, events, event_bytes, reply_bytes;
   uint32_t inputs, input_bytes;
   int writes;
+  /* Recomputed from checked sites on replay, outside the format 1 record. */
+  uint32_t session_bytes;
 } TaskBudget;
 
 int turn_limits(Machine *m, const Value *limits, TurnLimits *out);
