@@ -5,10 +5,11 @@ agents. For example, two agents could review a change in parallel. A third
 could compare their replies. The workflow would have to handle a refusal
 or a timeout as well as a successful reply.
 
-**S6 compiles checked workflow entries to one offline JavaScript module with embedded Wasm and JSPI.**
-Each `NAME.mjs` contains a validated Wasm module, a checked resource manifest and a fixed launcher and mock adapter for Node and Deno.
+**A checked workflow builds to one JavaScript module with embedded Wasm and JSPI.**
+Each `NAME.mjs` contains validated Wasm, a checked resource manifest and a fixed launcher for Node and Deno.
 It bounds prompt counts, virtual time and fixed memory, decodes replies into checked cells, keeps scalar safety controls and stores checked definitions and proofs in SQLite.
 The compiler, storage and offline launcher work without network access or provider SDKs.
+S7 adds [provider adapters](docs/PROVIDERS.md). Live runs require explicit approval and a prompt cap. Antigravity's current policy cannot establish confinement, so its installed path refuses before sending.
 Run `make check` from the repository root to build with TinyCC, compare source evaluation, the IR interpreter, scalar Wasm and workflow executables on Node and Deno, and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
 
 ## Build and run one offline executable
@@ -94,16 +95,15 @@ It replays a law and checks the scalar bounds. A failed proof leaves
 the previous graph in place. See [storage](docs/STORAGE.md) for rename,
 impact queries, repair, diagnostics and portable snapshots.
 
-The goal is to reject any program that can cause a runtime error. The
-S6 executable embeds validated Wasm and a fixed JSPI launcher for Node
-and Deno using the offline mock adapter. Real adapters for Antigravity
-ACP, Codex and Pi are planned for S7. No provider SDK is bundled in S6.
+The goal is to reject any program that can cause a runtime error.
+Provider failures use the closed Fault and Reason types. Mock runs
+stay offline. No SDK, provider account or key is bundled.
 
 ## When to use parley-lang (DRAFT)
 
 | What does the task need? | Use | Example |
 |---|---|---|
-| A script whose main job is to send prompts and combine replies | parley-lang, once the adapters ship | Ask two reviewers and send their replies to a judge. |
+| A script whose main job is to send prompts and combine replies | parley-lang with a supported provider policy | Ask two reviewers and send their replies to a judge. |
 | A script that works with files, processes, text or HTTP | errand-lang | Run tests and write a report from their output. |
 | One prompt in the agent's current session | Neither | Ask the current agent to explain a change. |
 
@@ -118,7 +118,8 @@ ACP, Codex and Pi are planned for S7. No provider SDK is bundled in S6.
 - `formers/FORMERS.md` lists the type formers. `formers/tcc-wasm.md` gives
   their status on the host.
 - [CAPABILITY](probe/CAPABILITY.md) reports the host and SDK checks.
-- [WORKFLOW](docs/WORKFLOW.md) documents the S6 executable format, ABI 1, preflight and supervision.
+- [WORKFLOW](docs/WORKFLOW.md) documents the executable format, ABI 1, preflight and supervision.
+- [PROVIDERS](docs/PROVIDERS.md) describes S7 permissions, adapter limits and offline evidence.
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
 - [Domain](domain/README.md) describes the checked prelude and sample.
   `docs/host/` records the older upstream `tcc-wasm` kit for comparison.

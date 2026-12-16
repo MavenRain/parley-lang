@@ -3,6 +3,85 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S7 on AArch64 Darwin
+
+`make check-providers` is part of `make check`. It needs no provider
+installation. See [the operator contract](PROVIDERS.md) and the
+[fixture entries and laws](../test/s7/providers.lang). A second run
+of the full gate under a macOS network denial also passed.
+
+| Offline checks | Node v23.10.0 | Deno 2.9.8 |
+|---|---:|---:|
+| [SDK interface fixtures](../test/s7/adapters.mjs) | 511 | 511 |
+| [Host, process and framing checks](../test/s7/host.mjs) | 188 | 188 |
+| [Pi request and stream checks](../test/s7/pi-wire.mjs) | 87 | 87 |
+| [Generated workflow checks](../test/s7/workflow.mjs) | 396 | 393 |
+| Checked images per engine | 11 | 11 |
+| Live provider prompts | 0 | 0 |
+
+Deno checks the separate `/bin/ln` symlink setup command, while Node
+checks the `runtime/runner.mjs` stdio-stream guard and direct Codex
+relay child checks (`NODE_OPTIONS` refusal and `SIGTERM` exit while
+awaiting stdin). Each provider
+exercises all eight Fault arms and all five Reason codes through the
+adapter and ABI. The suite covers split and incomplete UTF-8, zero
+and absent usage, overflow, 16 MiB / 8192-line wire limits and empty
+chunk caps, `DOMException` abort/timeout mapping, retry attempts,
+aborted calls, failed and late opens, failed-cleanup force stops,
+malformed replies, stale callbacks, process exit, teardown deadlines
+and a stalled iterator. It verifies that a failed close prevents a
+later conflicting turn. It checks package drift before import and
+refuses interference in
+[both](../test/s7/write-join.lang) and [first](../test/s7/write-race.lang).
+
+The optional checks below ran separately on both pinned engines with
+a clean environment. Use trusted local packages and a disposable
+directory. Keep network access denied during package tests. Use
+manual node_modules resolution on Deno and an external DENO_DIR. Run
+`packages.mjs` and `pi-sdk.mjs` with `PI_OFFLINE=1` and both `HOME` and
+the current working directory set to the empty working directory; run
+`macos.mjs` from the repository root.
+
+- [packages.mjs](../test/s7/packages.mjs) takes the installation,
+  an empty working directory and the absolute path of
+  [sdk-peer.mjs](../test/s7/sdk-peer.mjs). ACP 2.15.0 exchanged
+  byte-split frames with a local peer. Cancellation targeted the
+  exact request and session before close without queuing a racing
+  `end_turn` reply. Codex 0.177.4 launched the stand-in with the
+  expected ReadOnly and WorkspaceWrite arguments and the matching
+  prompts on stdin. Pi 1.10.0 refused an unconfigured model
+  (`Unavailable` without credentials) and constructed a tool-free
+  in-memory session with a catalog fixture. Zero unrouted `fetch` calls
+  occurred and both homes stayed empty.
+- [pi-sdk.mjs](../test/s7/pi-sdk.mjs) takes the installation and
+  empty working directory. With writes and network denied, the
+  real Pi session consumed an injected local Responses stream and
+  an HTTP 429. Each engine recorded two intercepted requests, no
+  bypass and no retry. No production key was present.
+- [macos.mjs](../test/s7/macos.mjs) takes `check`, a disposable
+  parent directory and the installation. It requires the pinned
+  native CLI and exercises the installed OS profiles. Outside
+  writes, write symlink traversal, workspace `chmod` and `rmdir`,
+  helper execution and re-launch of the allowed binary failed (read
+  access outside the workspace is not restricted or tested by the
+  `(allow default)` profiles). An inside write succeeded only with
+  WorkspaceWrite. The no-key relay probe checked the Node pin,
+  executable identity, CLI version and effective feature controls.
+  Altered arguments, descriptor, cap and deadline were refused.
+  ACP returned Denied. Codex and Pi returned Unavailable without
+  credentials. All three refused before a workflow grant. With
+  network and writes denied, the generated Pi preflight child
+  rejected an unknown model and accepted the built-in catalog
+  entry on both engines. It used an inert fixture value and empty
+  stdin for these two checks. No prompt was sent.
+
+S7 adds two executable mutation sites and owner/mode (`0700`) refusal
+checks to the S6 controls for the fixed interpreter and the two
+constants. The C harness now checks 84901 assertions (+39). ABI 1,
+storage format 1, the four key vectors and
+the S6 differential counts below are unchanged. No live provider
+output, remote cancellation, uptime, latency or billing was tested.
+
 ## S6 on AArch64 Darwin
 
 `make check` builds `build/flowscan` and `build/s6tool` alongside all S1

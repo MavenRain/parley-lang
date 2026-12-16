@@ -142,8 +142,8 @@ hyphens or underscores. A bad identifier gives `AGENT_MODEL`.
 There are no flag, URL, credential or tool grant fields. The name rule
 checks syntax only. It cannot identify a secret pasted into a name
 and does not check which models a provider offers. Keep secrets out
-of source and storage. S7 must verify the requested permission and
-refuse an unenforceable mode before dispatch.
+of source and storage. The [S7 host](PROVIDERS.md#supported-modes)
+checks the requested mode and refuses an unenforceable one before dispatch.
 
 ## B5. Failures
 
@@ -152,7 +152,8 @@ All three providers share `Fault`. The arms in order are `Refused`,
 `Broken Reason`. The only Reason values are `Transport`, `MalformedReply`,
 `LostSession`, `ProcessExit` and `UnknownReason`. The
 [fault laws](../test/s4/fault.lang) give every case a distinct result.
-[S5](TASK.md) injects each fault into the source runner. S7 owns provider mapping.
+[S5](TASK.md) injects each fault into the source runner. S7 checks all
+of them through each SDK interface and the generated workflow.
 
 Use `DecodeFault` for a local data error. A host argument refusal such
 as `EVAL_ARGS` and a storage refusal such as `DB_CONVERSION` remain
@@ -181,12 +182,13 @@ The [O5 checks](../SPEC.md) span several stages.
   decoded value cannot bypass constructor checks.
 - [S6](WORKFLOW.md#abi-1) defines and tests ABI 1 memory layout, tags,
   offsets, ranges, UTF-8, missing vs measured-zero usage, overflow,
-  late records and preflight checks on both Wasm hosts. S7 must
-  assemble split UTF-8 across adapter chunks, reject incomplete final
-  input and verify final text, usage, confidentiality and fault mapping.
+  late records and preflight checks on both Wasm hosts.
+- [S7](PROVIDERS.md) assembles split UTF-8 across adapter chunks,
+  rejects incomplete final input and tests final text, usage,
+  confidentiality and fault mapping on both engines.
 - S8 must demonstrate one-pass consumption in a dialog and prevent
   stream or session state from escaping.
 
 O7 bounds the offline mock envelope in [WORKFLOW](WORKFLOW.md#resource-limits-and-o7)
-and checks expiry supervision on Node and Deno. S7 to S9 still require
-real adapter bounds and matching `check --json` output.
+and checks expiry supervision on Node and Deno. S7 extends the host
+checks to provider turns. S9 owns matching `check --json` output.

@@ -24,4 +24,12 @@ S3 links the pinned SQLite object with the probe flags above.
 Storage format 1 uses all 48 bytes of SHA-384. See docs/STORAGE.md.
 Optional local timings use make probe-hash and make probe-db.
 Run make check at the repository root. See docs/VALIDATION.md for
-the offline probes, scalar target, storage, data, S5 Task and S6 workflow checks.
+the offline probes, scalar target, storage, data, Task, workflow and provider checks.
+
+S7 optional provider installation on AArch64 Darwin (2026-12-16)
+Antigravity ACP @agentclientprotocol/sdk 2.15.0, agy 1.5.14 (policy unverified)
+Codex @openai/codex-sdk 0.177.4, native codex-cli 0.177.4, 287628112 bytes
+CLI SHA-256 6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53
+Pi @earendil-works/pi-coding-agent 1.10.0
+The installed paths use /usr/bin/sandbox-exec and the pinned engines above.
+See docs/PROVIDERS.md. Neither make check nor --mock requires these packages.

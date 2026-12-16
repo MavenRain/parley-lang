@@ -32,7 +32,7 @@ function badRecord(mem, lease, off, cap, kind, why) {
 const artifacts = new Map();
 function embedded(key) {
   const source = readFileSync(dir + '/' + key + '.mjs', 'utf8');
-  const m = /^const wasmBase64 = '([A-Za-z0-9+/=]+)';\nconst moduleSHA384 = '([a-f0-9]{96})';\n/.exec(source);
+  const m = /^#!\/opt\/homebrew\/bin\/node --experimental-wasm-jspi\nconst wasmBase64 = '([A-Za-z0-9+/=]+)';\nconst moduleSHA384 = '([a-f0-9]{96})';\n/.exec(source);
   check(m !== null, 'one embedded module');
   return m.slice(1);
 }

@@ -1,0 +1,5 @@
+def q := prompt "x"
+def cap := limits (millis 20) (bytes 1) (bytes 2) 1 (millis 1)
+def read := ask (Antigravity "fixture-a" ReadOnly) q cap
+def write := ask (Pi "fixture-p" WorkspaceWrite) q cap
+def join := both write read

@@ -167,6 +167,9 @@ cleanup cap. That work can overlap the continuation. It cannot change
 the winner. Any race with a possible WorkspaceWrite is refused. A
 parallel join with possible turns on both sides also requires ReadOnly.
 Use `then` for ordered writes. The mock performs no external writes.
+The [provider launcher](PROVIDERS.md#limits-and-failures) waits for
+confirmed settlement before starting a conflicting turn. Failure to
+establish isolation supplies `Denied` without sending that prompt.
 
 ## Static bounds
 
@@ -230,11 +233,11 @@ a generated model fault.
 The scalar ABI still covers only closed scalar exports. A build with a
 bounded Task or Entry and a `.wasm` output path with no scalar export
 fails before opening its output. [S6](WORKFLOW.md) compiles a checked
-`Entry` to one offline `NAME.mjs` with embedded validated Wasm, ABI 1
+`Entry` to one `NAME.mjs` with embedded validated Wasm, ABI 1
 layout, fixed memory, preflight, JSPI supervision and a mock adapter
 cross-checked against this source oracle on pinned Node and Deno.
-S7 owns the real adapters, verified mode enforcement, split UTF-8 input
-and provider accounting. S8 owns dialogs, session lifetime and MCP.
+[S7](PROVIDERS.md) adds adapters, mode checks, split UTF-8 input and
+provider accounting. S8 owns dialogs, session lifetime and MCP.
 S9 owns formatting and `check --json`. Physical provider deadlines and
 billing guarantees remain outside the offline model. A prompt bound
 alone cannot bound tokens or charges.

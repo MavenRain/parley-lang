@@ -1,9 +1,10 @@
-# One offline executable
+# One workflow executable
 
-S6 compiles a checked `Entry` to one JavaScript module. It contains
-Wasm, the entry and resource manifest, a fixed launcher and a mock
-adapter. It needs no SDK, network, provider account or sidecar file.
-The mock world is input. The worker loads the same executable.
+A checked `Entry` compiles to one JavaScript module with Wasm, a
+resource manifest and a fixed launcher. The default and mock paths
+need no SDK, network, provider account or sidecar file. The mock
+world is input. The worker loads the same executable. S7 adds
+[provider turns](PROVIDERS.md) behind a separate, explicit cap.
 
 ## Build, inspect and run
 
@@ -31,7 +32,7 @@ node --experimental-wasm-jspi build/each.mjs --mock test/s5/two-inputs.world go 
 ```
 
 This one writes `P=2 W=20050ms` to stderr, writes `complete` to stdout
-and returns 0. With no `--mock FILE` the schedule is empty. Pass
+and returns 0. The default schedule is empty. Pass
 `--` as the first option to treat the rest as arguments. Inputs are
 the strings supplied by the engine. Reject unpaired surrogates and
 check each encoded byte count before execution.
@@ -57,6 +58,12 @@ the independent reader accepts the module. The compiler embeds the
 is interpolated into JavaScript. A SHA-384 digest detects changed
 module bytes. This is an integrity check inside a trusted artifact.
 It cannot authenticate a replaced script.
+
+S7 starts the file with a fixed Node interpreter line and publishes
+it with owner-only permissions (0700). The Codex SDK can then execute
+the same file as a bounded relay. The byte scanner checks this line
+and both constants. Rebuild older artifacts with the matching compiler
+to use the new launcher. The Wasm ABI and storage format remain at 1.
 
 Use `langc scan FILE NAME SCRIPT` before running an artifact you need
 to verify. This command executes no JavaScript. It checks the source,
@@ -149,7 +156,9 @@ A descriptor is seven u32 words. The first packs version 1, provider
 ordinal and permission ordinal in the low three bytes, with a zero
 high byte. Next come the model Text pointer and five Limits fields
 in declaration order. A prompt points at a tag-zero cell with one
-Text pointer. Both modes are simulations with no write capability.
+Text pointer. Default and `--mock` runs simulate both modes with no
+write capability. A `--live` turn enforces its mode as described in
+[PROVIDERS](PROVIDERS.md#supported-modes).
 
 | Private import in parley | Inputs | Result |
 |---|---|---|
@@ -231,8 +240,9 @@ unproved resource or time limit gives `WASM_RESERVE` or
 engine, both JSPI functions, arguments, dependencies, modes, slots,
 memory, stack, work, output, time and the absence of hidden prompts
 and retries. The worker allocates the fixed memory, slot table,
-preview and output areas before its ready message. Only the offline
-adapter is available. There is no live fallback.
+preview and output areas before its ready message. S7 also checks
+the installed provider policy on the explicit capped path. There
+is no live fallback from an offline invocation.
 
 The launcher prints the exact [S5 bounds](TASK.md#static-bounds).
 W uses that virtual cost model. The executable charges the last
@@ -253,10 +263,13 @@ responsive local files, standard output and error streams, enough
 process memory, and a scheduled supervisor. External process launch,
 loading the script, a blocked parent or output sink, engine failure,
 loss of scheduling and power failure are outside the bound. Expiry
-is a host failure. S6 makes no unconditional physical timing or cost
-guarantee. A live adapter still needs its own evidence for deadlines,
-retries, buffering, permission enforcement and cleanup. Keep live
-providers disabled.
+is a host failure. There is no unconditional physical timing or cost
+guarantee. The [provider checks](PROVIDERS.md#limits-and-failures)
+share one remaining-time budget passed as a relative duration across
+worker and child boundaries and anchored on each process's own monotonic
+clock. A 250 ms reserve includes the final
+100 ms above. A slow preflight that consumes the remaining turn
+allowance refuses before the parent grants the run.
 
 See [validation](VALIDATION.md) for the paired schedule checks,
 byte mutations and negative controls.

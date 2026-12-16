@@ -1,0 +1,59 @@
+-- One terminal view for the real ABI. The fixture names no real account.
+def q := prompt "--sandbox /tmp\n/command \u0000水"
+def a := Antigravity "fixture-a" ReadOnly
+def c := Codex "fixture-c" ReadOnly
+def p := Pi "fixture-p" ReadOnly
+def writer := Codex "fixture-c" WorkspaceWrite
+def cap := limits (millis 1500) (bytes 16) (bytes 8) 6 (millis 30)
+def noArgs := inputLimits 0 (bytes 0)
+def R := Result Reply Fault
+def sample := reply "水🚲" (counts (some 0) (some 3) none (some 0) none)
+def answer := Ok Reply Fault sample
+def finalPoint : Path (Prod Reply (Prod (Option Nat) (Option Nat)))
+  (pair (reply (text sample) (usage sample))
+        (pair (cachedRead (usage sample)) (cacheWrite (usage sample))))
+  (pair sample (pair none (some 0))) := refl
+def whyBroken : Reason -> Text := fun x =>
+  fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" x
+def whyFailed : Fault -> Text := fun f =>
+  fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" whyBroken f
+def view : R -> Exit := fun r =>
+  fold (fun v => exit (text v) Success) (fun f => exit (whyFailed f) HandledFailure) r
+def terminalView : Path (Prod Exit Exit)
+  (pair (view answer) (view (Err Reply Fault (Broken LostSession))))
+  (pair (exit "水🚲" Success) (exit "LostSession" HandledFailure)) := refl
+def one := ask a q cap
+def two := ask c q cap
+def three := ask p q cap
+def left := first (first one two) three
+def right := first one (first two three)
+def raceView : Path (Task Exit) (map view left) (map view right) :=
+  cong (fun (t : Task R) => map view t) (firstAssoc R one two three)
+def acp := entry noArgs (fun _ => map view one)
+def codex := entry noArgs (fun _ => map view two)
+def piAgent := entry noArgs (fun _ => map view three)
+def raceL := entry noArgs (fun _ => map view left)
+def raceR := entry noArgs (fun _ => map view right)
+def twice := entry noArgs (fun _ => then two (fun _ => map view two))
+def ordered := entry noArgs (fun _ => then two (fun _ => map view (ask writer q cap)))
+def afterRead := entry noArgs (fun _ => then one (fun _ => map view (ask writer q cap)))
+def afterWrite := entry noArgs (fun _ => then (ask writer q cap) (fun _ => map view two))
+def permissionView : Path (Prod Agent (Prod Permission Permission))
+  (pair (Codex (model writer) (permission writer))
+        (pair (permission a) (permission p)))
+  (pair writer (pair ReadOnly ReadOnly)) := refl
+def lastEvent : Text -> Event -> Text := fun _ e =>
+  fold (fun d => d) (fun s => s) (fun _ => "tool") e
+def fromEvent : Text -> R -> Exit := fun s r =>
+  fold (fun _ => exit s Success) (fun f => exit (whyFailed f) HandledFailure) r
+def stream := entry noArgs (fun _ => watch a q cap "empty" lastEvent fromEvent)
+def presence : Reply -> Exit := fun v =>
+  exit (option "missing" (fun _ => "present") (cacheWrite (usage v))) Success
+def cached := entry noArgs (fun _ => map (fun r =>
+  fold presence (fun f => exit (whyFailed f) HandledFailure) r) two)
+def watchView : Path (Prod Exit Exit)
+  (pair (fromEvent (lastEvent "old" (Delta "é")) answer) (presence sample))
+  (pair (exit "é" Success) (exit "present" Success)) := refl
+-- The optional offline Pi probe checks catalog availability only.
+def piCatalog := entry noArgs (fun _ =>
+  map view (ask (Pi "gpt-5.4-mini" ReadOnly) q cap))

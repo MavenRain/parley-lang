@@ -78,6 +78,19 @@ build/s6tool: $(S6_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o $@ $(S6_TOOL)
 
+.PHONY: check-providers
+S7_DENO = env DENO_NO_UPDATE_CHECK=1 $(DENO) run --no-config --no-lock --no-remote --cached-only --no-prompt
+S7_NODE = $(NODE) --experimental-wasm-jspi --unhandled-rejections=strict
+check-providers: build/langc
+	$(S7_NODE) test/s7/adapters.mjs
+	$(S7_DENO) test/s7/adapters.mjs
+	$(S7_NODE) test/s7/host.mjs
+	$(S7_DENO) test/s7/host.mjs
+	$(S7_NODE) test/s7/pi-wire.mjs
+	$(S7_DENO) test/s7/pi-wire.mjs
+	$(S7_NODE) test/s7/workflow.mjs
+	$(S7_DENO) --allow-env=NODE_V8_COVERAGE --allow-sys=uid --allow-read=build --allow-write=build --allow-run=build/langc,$(DENO),/bin/ln test/s7/workflow.mjs
+
 .PHONY: check-workflow
 check-workflow: build/langc build/s6tool build/flowscan
 	build/flowscan
@@ -154,7 +167,7 @@ probe-hash: probe/hash-speed.c
 
 probes: probe-jspi probe-sqlite
 
-check: build build/gate build/tasktool build/s6tool build/flowscan check-clang probes check-db
+check: build build/gate build/tasktool build/s6tool build/flowscan check-clang probes check-db check-providers
 	build/fronttool
 	build/pathtool
 	build/tasktool

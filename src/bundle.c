@@ -1,5 +1,5 @@
-/* The complete executable is the two constants below and the launcher's
-   exact embedded bytes. The user never supplies a host code fragment. */
+/* The SDK can start this same file as its bounded Codex transport.
+   The interpreter, two constants and launcher are all checked bytes. */
 #include "flow.h"
 #include "target.h"
 
@@ -14,7 +14,8 @@
 extern const unsigned char launcher_source[];
 extern const size_t launcher_source_len;
 
-static const char prefix[] = "const wasmBase64 = '";
+static const char prefix[] = "#!/opt/homebrew/bin/node --experimental-wasm-jspi\n"
+                             "const wasmBase64 = '";
 static const char middle[] = "';\nconst moduleSHA384 = '";
 static const char suffix[] = "';\n";
 
@@ -34,12 +35,13 @@ static int fingerprint(const unsigned char *bytes, size_t n, char hash[97]) {
 /* Create a new path only. A refused build cannot truncate an input or
    follow a symlink. The scanner never evaluates the supplied program. */
 static int publish(const char *path, const unsigned char *body, size_t n, const char *hash) {
-  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
   if (fd < 0) return 0;
   FILE *out = fdopen(fd, "wb");
   int ok = out && fputs(prefix, out) >= 0 && fwrite(body, 1, n, out) == n &&
            fputs(middle, out) >= 0 && fputs(hash, out) >= 0 && fputs(suffix, out) >= 0 &&
-           fwrite(launcher_source, 1, launcher_source_len, out) == launcher_source_len;
+           fwrite(launcher_source, 1, launcher_source_len, out) == launcher_source_len &&
+           !fflush(out) && !fchmod(fd, 0700);
   if (out) ok = fclose(out) == 0 && ok;
   else close(fd);
   if (!ok) unlink(path);
@@ -65,7 +67,8 @@ static int inspect(const Flow *f, const char *path, const unsigned char *canonic
   struct stat st;
   int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
   if (fd < 0) return 0;
-  if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
+  if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (st.st_mode & 07777) != 0700 ||
+      st.st_uid != geteuid()) {
     close(fd);
     return 0;
   }

@@ -158,8 +158,24 @@ static void publication(void) {
   static char buf[1 << 20];
   size_t len = read_bytes(name, buf, sizeof buf);
   const char *sum = strstr(buf, "const moduleSHA384 = '");
-  check(sum && len > 256, "bundle framing");
-  size_t positions[] = {0, 24, (size_t)(sum - buf) + 23, len - 2};
+  const char *body = strstr(buf, "const wasmBase64 = '");
+  struct stat mode;
+  check(sum && body && len > 256 &&
+        !strncmp(buf, "#!/opt/homebrew/bin/node --experimental-wasm-jspi\n",
+                 sizeof "#!/opt/homebrew/bin/node --experimental-wasm-jspi\n" - 1) &&
+        stat(name, &mode) == 0 && (mode.st_mode & 0777) == 0700, "bundle framing");
+  mode_t bad_modes[] = {0777, 0644};
+  for (size_t i = 0; i < COUNT(bad_modes); ++i) {
+    check(!chmod(name, bad_modes[i]), "chmod mutant");
+    RUN(1, CLI, "scan", solo, target, name, "--bytes");
+    exact(out, "", 0);
+    check(read_bytes(err, why, sizeof why) && strstr(why, "WASM_SCAN"), "mode scan refusal");
+  }
+  check(!chmod(name, 0700), "restore executable mode");
+  RUN(0, CLI, "scan", solo, target, name);
+  exact(out, "ok\n", 3);
+  size_t positions[] = {0, 24, (size_t)(body - buf), (size_t)(body - buf) + 24,
+                        (size_t)(sum - buf) + 23, len - 2};
   for (size_t i = 0; i < COUNT(positions) + 2; ++i) {
     FILE *dest = fopen(name, "wb");
     check(dest != NULL, "mutation open");

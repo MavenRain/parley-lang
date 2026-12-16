@@ -1,0 +1,5 @@
+def q := prompt "x"
+def cap := limits (millis 20) (bytes 1) (bytes 2) 1 (millis 1)
+def read := ask (Pi "fixture-p" ReadOnly) q cap
+def write := ask (Codex "fixture-c" WorkspaceWrite) q cap
+def race := first read write

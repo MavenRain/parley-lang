@@ -1,6 +1,10 @@
-/* Parley ABI 1. This is the complete offline host. No provider, network,
-   environment configuration or user-supplied host callback is loaded. */
-import { openSync, closeSync, fstatSync, readSync, writeSync, constants } from 'node:fs';
+/* Parley ABI 1. The default and --mock paths never open a provider.
+   Only an explicit capped live invocation can select the SDK host. */
+import { openSync, closeSync, fstatSync, readSync, writeSync, write as fsWrite, constants,
+         realpathSync, lstatSync, opendirSync, accessSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import process from 'node:process';
 
@@ -365,10 +369,17 @@ function schedule(world, names) {
 }
 
 const isDeno = typeof Deno !== 'undefined';
+const NODE_VERSION = 'v23.10.0', DENO_VERSION = '2.9.8';
+const CODEX_NATIVE = {
+  version:'codex-cli 0.177.4',
+  size:287628112n,
+  digest:'6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53'
+};
+const sandbox = '/usr/bin/sandbox-exec';
 
 export function environment() {
   return {
-    supported:isDeno ? Deno.version.deno === '2.9.8' : process.version === 'v23.10.0',
+    supported:isDeno ? Deno.version.deno === DENO_VERSION : process.version === NODE_VERSION,
     memory:512 * 65536, slots:64, locals:8192, stack:128, steps:20000000,
     events:64 * 4096, storage:MAX_STORAGE, output:MAX_TEXT, deadline:MAX_TIME,
     supervisor:typeof Worker === 'function' && typeof performance?.now === 'function',
@@ -434,6 +445,1844 @@ function room(size) {
 }
 
 
+/* ABI 1 ordinals follow domain/domain.lang. Only these codes can cross
+   the boundary. Never stringify an SDK exception, its cause or stderr. */
+const faultNames = ['Refused','TimedOut','Over','Limited','Denied','Unavailable','Cancelled'];
+const reasons = ['Transport','MalformedReply','LostSession','ProcessExit','UnknownReason'];
+
+function providerFault(code) {
+  const tag = faultNames.indexOf(code);
+  if (tag >= 0) return fault(tag);
+  const reason = reasons.indexOf(code);
+  return fault(7, reason >= 0 ? reason : 4);
+}
+
+function classifyCode(code) {
+  switch (code) {
+  case 'content_filter': case 'refusal': case 'refused': return 'Refused';
+  case 408: case 504: case 'TimeoutError': case 'ETIMEDOUT': return 'TimedOut';
+  case 413: case 'context_length_exceeded': case 'max_tokens': return 'Over';
+  case 429: case 'rate_limit_exceeded': case 'insufficient_quota': return 'Limited';
+  case 401: case 403: case -32000: case 'invalid_api_key': case 'permission_denied':
+  case 'NotCapable': case 'ERR_ACCESS_DENIED': case 'EACCES': case 'EPERM': return 'Denied';
+  case 404: case 503: case 'model_not_found': case 'ENOENT':
+  case 'ERR_MODULE_NOT_FOUND': case 'MODULE_NOT_FOUND': return 'Unavailable';
+  case -32800: case 'ABORT_ERR': case 'AbortError': case 'cancelled': return 'Cancelled';
+  case -32002: case 'session_not_found': case 'thread_not_found': return 'LostSession';
+  case -32700: case -32600: case -32602: case 'invalid_response':
+  case 'SyntaxError': return 'MalformedReply';
+  case 'process_exit': return 'ProcessExit';
+  case 'EPIPE': case 'ECONNREFUSED': case 'ENOTFOUND': case 'ECONNRESET':
+  case 'EHOSTUNREACH': case 'transport_error': case 'UND_ERR_SOCKET': return 'Transport';
+  default: return null;
+  }
+}
+
+function classify(error) {
+  try {
+    if (error instanceof Refusal) return error.code;
+    for (const candidate of [error?.code, error?.status, error?.statusCode, error?.name]) {
+      if (candidate == null) continue;
+      const mapped = classifyCode(candidate);
+      if (mapped) return mapped;
+    }
+    return 'UnknownReason';
+  } catch { return 'UnknownReason'; }
+}
+
+function replyCheck(ok) { if (!ok) fail('MalformedReply'); }
+function permitted(ok) { if (!ok) fail('Denied'); }
+function object(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+function bounded(ok) { if (!ok) fail('Over'); }
+
+const noCounts = () => [null,null,null,null,null];
+function countsOf(usage, keys) {
+  if (usage == null) return keys.map(() => null);
+  replyCheck(object(usage));
+  return keys.map(key => {
+    const n = Object.hasOwn(usage,key) ? usage[key] : null;
+    if (n == null) return null;
+    replyCheck(Number.isSafeInteger(n) && n >= 0);
+    return BigInt(n);
+  });
+}
+
+function checkedBytes(value, limit) {
+  if (value instanceof Uint8Array) {
+    bounded(value.length <= limit);
+    text(value,'MalformedReply');
+    return new Uint8Array(value);
+  }
+  replyCheck(typeof value === 'string');
+  bounded(value.length <= limit);
+  replyCheck(value.isWellFormed());
+  const buf = room(Math.min(limit, value.length * 3));
+  const {read,written} = encode.encodeInto(value,buf);
+  bounded(read === value.length);
+  return buf.subarray(0,written);
+}
+
+/* SDK strings are complete scalars. A byte stream may split a scalar.
+   A partial scalar alone costs no notice. Flush at every text boundary. */
+class DeltaReader {
+  constructor(turn) {
+    this.turn = turn;
+    this.decoder = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+  }
+  push(value) {
+    const limit = this.turn.d.bytes;
+    if (value instanceof Uint8Array) {
+      bounded(value.length <= limit);
+      let decoded;
+      try { decoded = this.decoder.decode(value,{stream:true}); }
+      catch { fail('MalformedReply'); }
+      if (value.length && !decoded.length) return;
+      value = decoded;
+    } else this.flush();
+    const bytes = checkedBytes(value,limit);
+    this.turn.notice({type:'E',tag:0,bytes});
+    return bytes;
+  }
+  flush() {
+    try { replyCheck(this.decoder.decode() === ''); }
+    catch { fail('MalformedReply'); }
+  }
+}
+
+const FRAME_BYTES = 1 << 20, MAX_FRAMES = 8192, WIRE_BYTES = 16 << 20;
+
+/* Decode complete NDJSON frames before the SDK can replace invalid text
+   or buffer an open line. UTF-8 validity alone misses JSON lone escapes. */
+function frameObject(buf) {
+  let data;
+  try { data = JSON.parse(text(buf,'MalformedReply')); }
+  catch { fail('MalformedReply'); }
+  replyCheck(object(data));
+  let remaining = 65536;
+  function visit(v,depth) {
+    bounded(depth <= 64 && --remaining >= 0);
+    if (typeof v === 'string') replyCheck(v.isWellFormed());
+    else if (v && typeof v === 'object') {
+      for (const k of Object.keys(v)) {
+        replyCheck(k.isWellFormed());
+        visit(v[k],depth+1);
+      }
+    }
+  }
+  visit(data,0);
+  return data;
+}
+
+async function* lines(chunks, limit = FRAME_BYTES) {
+  bounded(integer(limit,FRAME_BYTES) && limit > 0);
+  const buf = room(limit);
+  let at = 0, left = WIRE_BYTES, frames = MAX_FRAMES, emptyChunks = 0;
+  for await (const chunk of chunks) {
+    replyCheck(chunk instanceof Uint8Array);
+    if (!chunk.length) {
+      bounded(++emptyChunks <= MAX_FRAMES);
+      continue;
+    }
+    bounded(chunk.length <= left);
+    left -= chunk.length;
+    for (let start = 0; start < chunk.length;) {
+      const newline = chunk.indexOf(10,start);
+      const end = newline < 0 ? chunk.length : newline;
+      bounded(end-start <= limit-at);
+      buf.set(chunk.subarray(start,end),at);
+      at += end-start;
+      if (newline < 0) break;
+      bounded(--frames >= 0);
+      yield buf.subarray(0,at);
+      at = 0;
+      start = end+1;
+    }
+  }
+  replyCheck(at === 0);
+}
+
+export async function* readFrames(chunks, limit = FRAME_BYTES) {
+  for await (const line of lines(chunks,limit)) yield frameObject(line);
+}
+
+/* Real packages live under one explicitly chosen, trusted installation.
+   Never search for code relative to the workspace, prompt or model. */
+const pins = [
+  ['@agentclientprotocol/sdk','2.15.0','dist/v1/stable/acp.js',
+   'bd17565488968800959f924d4ec1b58ea7687e696b767167fc58a57baba08621',
+   [['dist/v1/stable/bindings.js',
+     '9c383d7157b548461133b35f8da9847cdb11cf57ad9bb0a11e69b80f4d819433']]],
+  ['@openai/codex-sdk','0.177.4','dist/index.js',
+   'c6907f5caa7f74871b1e60c73150518614e7dbe4f33de40dc14d4418a7838511',[]],
+  ['@earendil-works/pi-coding-agent','1.10.0','dist/index.js',
+   'f3613e52d6c59b3dab0cce11218b30c2a798596bb118f223e50aa7525d857d32',
+   [['dist/core/sdk.js',
+     '3a7c93000e0f84b4e6c8460dfdc3aab0f823bd6490cc1cf36183e5677feffb18']]]
+];
+
+export function checkedRoot(path) {
+  try {
+    permitted(typeof path === 'string' && path.isWellFormed() && path.length <= 1024 &&
+              path.startsWith('/') && path.length > 1 && !path.endsWith('/') &&
+              !/[\x00-\x1f\x7f]/.test(path) && realpathSync(path) === path);
+    const st = lstatSync(path,{bigint:true});
+    permitted(st.isDirectory() && !st.isSymbolicLink());
+    return Object.freeze({path,dev:String(st.dev),ino:String(st.ino)});
+  } catch { fail('Denied'); }
+}
+
+/* The operator chooses an existing private directory. Confirm object
+   identity again before every dispatch. The approved roots, launcher,
+   SDK install and their ancestors must remain under operator control. */
+function privateEmpty(path) {
+  const st = lstatSync(path);
+  permitted((st.mode & 0o077) === 0 && st.uid === process.getuid());
+  const dir = opendirSync(path,{bufferSize:1});
+  try { permitted(dir.readSync() === null); }
+  finally { dir.closeSync(); }
+}
+
+function identity(path) {
+  const st = lstatSync(path,{bigint:true});
+  permitted(st.isFile() && !st.isSymbolicLink() && realpathSync(path) === path);
+  return {path,dev:String(st.dev),ino:String(st.ino),time:String(st.ctimeNs)};
+}
+
+function sameFile(a,b) {
+  return a.path === b.path && a.dev === b.dev && a.ino === b.ino &&
+         a.time === b.time && a.digest === b.digest;
+}
+
+/* Deno and Node report different timestamp precision. Compare ctime
+   only across the local read. Transfer device, inode and content hash. */
+function fingerprint(path,opts = {}) {
+  let fd;
+  try {
+    const initial = identity(path);
+    fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd,{bigint:true});
+    permitted(st.isFile() && String(st.dev) === initial.dev && String(st.ino) === initial.ino);
+    if (opts.size !== undefined) {
+      if ((opts.executable && !(st.mode & 0o111n)) || st.size !== opts.size) fail('Unavailable');
+    } else permitted(st.size > 0n && st.size <= (opts.max ?? 24n*1024n*1024n));
+    const hash = createHash('sha256');
+    let left = Number(st.size);
+    const buf = room(Math.min(FRAME_BYTES,left));
+    while (left) {
+      const n = readSync(fd,buf,0,Math.min(buf.length,left),null);
+      permitted(n > 0);
+      hash.update(buf.subarray(0,n));
+      left -= n;
+    }
+    permitted(!readSync(fd,buf,0,1,null) && sameFile(initial,identity(path)));
+    return {path,dev:initial.dev,ino:initial.ino,digest:hash.digest('hex')};
+  } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+async function fingerprintAsync(path,opts = {},isCancelled = null) {
+  let fd;
+  try {
+    const initial = identity(path);
+    fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd,{bigint:true});
+    permitted(st.isFile() && String(st.dev) === initial.dev && String(st.ino) === initial.ino);
+    if (opts.size !== undefined) {
+      if ((opts.executable && !(st.mode & 0o111n)) || st.size !== opts.size) fail('Unavailable');
+    } else permitted(st.size > 0n && st.size <= (opts.max ?? 24n*1024n*1024n));
+    const hash = createHash('sha256');
+    let left = Number(st.size), sinceYield = 0;
+    const buf = room(Math.min(FRAME_BYTES,left));
+    while (left) {
+      if (isCancelled?.()) fail('Cancelled');
+      const n = readSync(fd,buf,0,Math.min(buf.length,left),null);
+      permitted(n > 0);
+      hash.update(buf.subarray(0,n));
+      left -= n;
+      sinceYield += n;
+      if (left && sinceYield >= 4 * FRAME_BYTES) {
+        sinceYield = 0;
+        await new Promise(resolve => setTimeout(resolve,0));
+      }
+    }
+    if (isCancelled?.()) fail('Cancelled');
+    permitted(!readSync(fd,buf,0,1,null) && sameFile(initial,identity(path)));
+    return {path,dev:initial.dev,ino:initial.ino,digest:hash.digest('hex')};
+  } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+function readRegularFile(path,max,failCode) {
+  if (typeof path !== 'string' || !path.length) fail(failCode);
+  let fd;
+  try {
+    fd = openSync(path,constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    const file = fstatSync(fd);
+    if (!file.isFile() || !integer(file.size,max)) fail(failCode);
+    const bytes = room(file.size);
+    let n = 0;
+    while (n < bytes.length) {
+      const count = readSync(fd,bytes,n,bytes.length-n,null);
+      if (!(count > 0)) fail(failCode);
+      n += count;
+    }
+    if (readSync(fd,new Uint8Array(1),0,1,null) !== 0) fail(failCode);
+    return bytes;
+  } catch (err) {
+    if (err instanceof Refusal) throw err;
+    if (err?.code === 'ERR_ACCESS_DENIED' || err?.code === 'EACCES' ||
+        err?.name === 'NotCapable') fail('Denied');
+    fail(failCode);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/* APFS firmlinks give one directory a second canonical spelling under
+   the data volume, such as /System/Volumes/Data/Users for /Users. The
+   string nesting checks below need one spelling, so refuse the alias.
+   Deno may grant reads only on the named paths, so ancestors are not
+   inspected. Identity checks still separate the three directories. */
+function firmlinkAlias(path) {
+  return (path.normalize().toLowerCase()+'/').startsWith('/system/volumes/');
+}
+
+export function hostRoots(workspace,installation,file) {
+  try {
+    const root = checkedRoot(workspace), sdk = checkedRoot(installation);
+    const home = checkedRoot(installation+'/empty'), self = fingerprint(file);
+    const contains = (base,path) => (path.normalize().toLowerCase()+'/')
+      .startsWith(base.normalize().toLowerCase()+'/');
+    const same = (a,b) => a.dev === b.dev && a.ino === b.ino;
+    permitted(![workspace,installation,file].some(firmlinkAlias) &&
+              !contains(workspace,installation) && !contains(installation,workspace) &&
+              !contains(workspace,file) && !same(sdk,root) && !same(home,root));
+    privateEmpty(home.path);
+    return {root,sdk,home,self};
+  } catch { fail('Denied'); }
+}
+
+export function recheck(paths,mode) {
+  try {
+    permitted(integer(mode,1));
+    const now = hostRoots(paths.root.path,paths.sdk.path,paths.self.path);
+    for (const key of ['root','sdk','home','self']) permitted(sameFile(now[key],paths[key]));
+    if (mode) privateEmpty(paths.root.path);
+  } catch { fail('Denied'); }
+}
+
+function checkedJsonFile(path) {
+  if (realpathSync(path) !== path) fail('Denied');
+  return readRegularFile(path,MAX_SOURCE,'Unavailable');
+}
+
+function checkedDigestFile(path,digest) {
+  if (realpathSync(path) !== path) fail('Denied');
+  if (fingerprint(path).digest !== digest) fail('Unavailable');
+}
+
+export async function installedProvider(index,root) {
+  requireJspi(globalThis.WebAssembly);
+  if (!environment().supported) fail('UnsupportedHost');
+  if (!integer(index,2)) fail('Unavailable');
+  const [name,version,entry,digest,extras] = pins[index];
+  const base = checkedRoot(root).path+'/node_modules/'+name+'/';
+  try {
+    const manifest = JSON.parse(text(checkedJsonFile(base+'package.json')));
+    if (manifest.name !== name || manifest.version !== version) fail('Unavailable');
+    const path = base+entry;
+    checkedDigestFile(path,digest);
+    for (const [rel,sha] of extras) checkedDigestFile(base+rel,sha);
+    const sdk = await import(pathToFileURL(path).href);
+    return {name,version,sdk};
+  } catch (e) {
+    if (classify(e) === 'Denied') fail('Denied');
+    fail('Unavailable');
+  }
+}
+
+export function invocation(argv,prompts) {
+  if (argv[0] !== '--live') {
+    const mock = argv[0] === '--mock';
+    return {worldPath:mock ? argv[1] : null,args:argv.slice(mock ? 2 : Number(argv[0] === '--'))};
+  }
+  const [,value,workspace,installation,separator] = argv;
+  if (typeof value !== 'string' || value.length > 2 || /[^0-9]/.test(value) ||
+      !value.length || value[0] === '0' || Number(value) > 64 || Number(value) < prompts)
+    fail('UnaccountedWork');
+  permitted(separator === '--');
+  return {worldPath:null,args:argv.slice(5),live:{cap:Number(value),workspace,installation}};
+}
+
+function modelId(s) {
+  return typeof s === 'string' && s.length >= 1 && s.length <= 128 &&
+    /^[A-Za-z0-9]/.test(s) && !/[^A-Za-z0-9._-]/.test(s);
+}
+
+const isolatedPi = new WeakMap();
+export function checkSite(d, site) {
+  permitted(integer(d.provider,2) && integer(d.mode,1) && modelId(d.model));
+  if (isolatedPi.has(site)) {
+    permitted(isolatedPi.get(site) === d && d.provider === 2 && !d.mode);
+    return;
+  }
+  const [name,version] = pins[d.provider];
+  if (!site?.sdk || site.name !== name || site.version !== version) fail('Unavailable');
+  if (site.retries !== 0 || site.extraPrompts !== 0) fail('UnaccountedWork');
+  permitted(site.sandbox === d.mode && typeof site.root === 'string' && site.root.startsWith('/'));
+  const {sdk} = site;
+  if (d.provider === 0) {
+    if (sdk.PROTOCOL_VERSION !== 1 || typeof sdk.ClientApp !== 'function' ||
+        typeof sdk.ndJsonStream !== 'function') fail('Unavailable');
+    const p = site.acpPolicy;
+    permitted(p && p.root === site.root && p.mode === d.mode && p.model === d.model &&
+              p.retries === 0 && p.extraPrompts === 0 && p.extensions === false);
+  } else if (d.provider === 1) {
+    if (typeof sdk.Codex !== 'function') fail('Unavailable');
+  } else {
+    permitted(d.mode === 0);
+    if (typeof sdk.createAgentSession !== 'function' ||
+        typeof sdk.DefaultResourceLoader !== 'function' ||
+        typeof sdk.ModelRuntime?.create !== 'function' ||
+        typeof sdk.SettingsManager?.inMemory !== 'function' ||
+        typeof sdk.SessionManager?.inMemory !== 'function') fail('Unavailable');
+  }
+}
+
+function drain(fn) {
+  try { return Promise.resolve(fn()).catch(() => {}); }
+  catch { return Promise.resolve(); }
+}
+
+// timeOrigin puts independent monotonic clocks on the same time scale.
+function instant() { return performance.timeOrigin + performance.now(); }
+
+export function remainingTime(cutoff,max,now = instant()) {
+  const remaining = Math.floor(cutoff-now);
+  if (!Number.isFinite(remaining) || remaining < 1 || !integer(max,MAX_TIME) || !max)
+    fail('TimedOut');
+  return Math.min(max,remaining);
+}
+
+/* The first terminal fixes the result before any cancellation callback.
+   Keep cleanup separate from delivery so it cannot reorder race winners.
+   Register every resource immediately, even after a late async open. */
+export function providerTurn(d, prompt, site, deliver) {
+  const controller = new AbortController();
+  const until = Math.min(instant()+d.turn,site?.cutoff ?? Infinity);
+  const deadline = until-performance.timeOrigin;
+  const cleanup = [], force = [];
+  let resolve, drained, timer, ended = false, opened = false, sent = false, count = 0, steps = 0;
+  const done = new Promise(r => { resolve = r; });
+  const closed = new Promise(r => { drained = r; });
+
+  function finish(result) {
+    if (ended) return;
+    ended = true;
+    clearTimeout(timer);
+    if (performance.now() >= deadline) result = providerFault('TimedOut');
+    resolve(result);
+    if (result.tag === 1) controller.abort();
+    let forced = false, cleanFailed = false;
+    const stopAll = () => {
+      if (forced) return;
+      forced = true;
+      for (const stop of force) void drain(stop);
+    };
+    // Cancellation and an exceptional turn do not confirm that the
+    // provider has stopped. Keep this fact even after retiring a slot.
+    const pending = (async () => {
+      let confirmed = (!sent && !opened) || result.tag === 0;
+      while (cleanup.length) {
+        try { await cleanup.pop()(); }
+        catch { confirmed = false; cleanFailed = true; }
+      }
+      return confirmed;
+    })();
+    const retire = () => {
+      while (cleanup.length) void drain(cleanup.pop());
+      stopAll();
+      drained(false);
+    };
+    // A zero grace still lets cleanup that is already settled confirm in
+    // LIFO order. Those microtasks run before the zero-delay timer.
+    const grace = setTimeout(retire,d.grace);
+    pending.then(confirmed => {
+      clearTimeout(grace);
+      if (cleanFailed) stopAll();
+      drained(confirmed);
+    });
+  }
+  const reject = code => finish(providerFault(code));
+  function active() {
+    if (!ended && performance.now() >= deadline) reject('TimedOut');
+    return !ended;
+  }
+  function alive() {
+    if (!active()) fail('Cancelled');
+  }
+  const io = {
+    d, prompt, until, signal:controller.signal, active, alive, reject,
+    started() { return sent; },
+    start() {
+      alive();
+      permitted(!sent);
+      sent = true;
+    },
+    onClose(close, stop) {
+      if (ended) {
+        void drain(close);
+        if (stop) void drain(stop);
+      } else {
+        cleanup.push(close);
+        if (stop) force.push(stop);
+      }
+    },
+    onCancel(fn) {
+      if (controller.signal.aborted) void drain(fn);
+      else controller.signal.addEventListener('abort',() => { void drain(fn); },{once:true});
+    },
+    callback(fn) {
+      if (!active()) return;
+      try { bounded(++steps <= MAX_FRAMES); fn(); }
+      catch (e) { reject(classify(e)); }
+    },
+    notice(point) {
+      alive();
+      replyCheck(sent);
+      bounded(++count <= d.count && (point.tag === 2 ? 2 : point.bytes.length) <= d.bytes);
+      deliver(point);
+    },
+    reply(value, counts = noCounts()) {
+      alive();
+      replyCheck(sent);
+      const bytes = checkedBytes(value,d.reply);
+      finish({type:'R',tag:0,bytes,counts});
+    }
+  };
+  function checkTime() {
+    if (active()) timer = setTimeout(checkTime,Math.ceil(deadline-performance.now()));
+  }
+  timer = setTimeout(checkTime,Math.max(0,Math.ceil(deadline-performance.now())));
+  async function run() {
+    remainingTime(until,d.turn);
+    checkSite(d,site);
+    if (site.paths && !isolatedPi.has(site)) recheck(site.paths,d.mode);
+    opened = true;
+    if (isolatedPi.has(site)) await piProcess(site,io);
+    else if (d.provider === 0) await antigravity(io,site);
+    else if (d.provider === 1) await codexTurn(io,site);
+    else await piTurn(io,site);
+    if (!ended) reject('MalformedReply');
+  }
+  run().catch(e => reject(classify(e)));
+  return {done,closed,cancel:() => reject('Cancelled')};
+}
+
+function tool(io, kind, phase) {
+  io.notice({type:'E',tag:2,kind,phase});
+}
+
+function toolKind(name) {
+  switch (name) {
+  case 'read': case 'search': case 'grep': case 'find': case 'ls':
+  case 'web_search': case 'fetch': return 0;
+  case 'write': case 'edit': case 'file_change': case 'delete': case 'move': return 1;
+  case 'command_execution': case 'bash': case 'execute': return 2;
+  default: return 3;
+  }
+}
+
+function phase(status, fallback) {
+  switch (status) {
+  case 'pending': return 0;
+  case 'in_progress': return fallback === 0 ? 0 : 1;
+  case 'completed': case 'succeeded': return 2;
+  case 'failed': case 'declined': case 'cancelled': return 3;
+  case undefined: case null: return fallback;
+  default: return 4;
+  }
+}
+
+export function acpTransport(sdk,p) {
+  const {stdin,stdout} = p.child;
+  const rawLines = lines(stdout,FRAME_BYTES-1);
+  let failed, closing = false;
+  const failure = new Promise(resolve => { failed = resolve; });
+  const input = new ReadableStream({
+    async pull(controller) {
+      try {
+        const {done,value} = await rawLines.next();
+        if (done) {
+          if (!closing) {
+            p.check?.();
+            failed('ProcessExit');
+          }
+          controller.close();
+        } else {
+          frameObject(value);
+          const out = room(value.length+1);
+          out.set(value);
+          out[value.length] = 10;
+          controller.enqueue(out);
+        }
+      } catch (e) {
+        failed(classify(e));
+        controller.error(new Refusal('Transport'));
+      }
+    },
+    cancel() { void drain(() => rawLines.return()); }
+  });
+  const output = new WritableStream({
+    write(data) {
+      bounded(data instanceof Uint8Array && data.length <= FRAME_BYTES);
+      return new Promise((resolve,reject) => stdin.write(data,err => {
+        if (!err) return resolve();
+        failed('Transport');
+        reject(new Refusal('Transport'));
+      }));
+    },
+    close() { stdin.end(); }
+  });
+  return {
+    stream:sdk.ndJsonStream(output,input,{maxMessageBytes:FRAME_BYTES}),failure,
+    async close() {
+      closing = true;
+      if (!stdin.writableEnded) stdin.end();
+      const status = await p.exit;
+      p.check?.();
+      permitted(status === 0);
+    },
+    force:p.forceKill ?? p.stop
+  };
+}
+
+async function antigravity(io, site) {
+  const {ClientApp,PROTOCOL_VERSION} = site.sdk;
+  const app = new ClientApp();
+  const reader = new DeltaReader(io);
+  const final = room(io.d.reply), tools = new Map();
+  let sessionId, at = 0;
+  app.onRequest('session/request_permission', () => {
+    io.reject('Denied');
+    return {outcome:{outcome:'cancelled'}};
+  });
+  app.onNotification('session/update', context => io.callback(() => {
+    const data = context?.params;
+    if (!sessionId || data?.sessionId !== sessionId) fail('LostSession');
+    const u = data.update;
+    replyCheck(typeof u?.sessionUpdate === 'string');
+    switch (u.sessionUpdate) {
+    case 'agent_message_chunk': {
+      replyCheck(io.started() && u.content?.type === 'text');
+      const chunk = reader.push(u.content.text);
+      if (chunk) {
+        bounded(chunk.length <= final.length-at);
+        final.set(chunk,at);
+        at += chunk.length;
+      }
+      break;
+    }
+    case 'tool_call': case 'tool_call_update': {
+      reader.flush();
+      const begin = u.sessionUpdate === 'tool_call';
+      replyCheck(io.started() && typeof u.toolCallId === 'string' && u.toolCallId.length <= 256);
+      const kind = u.kind == null ? tools.get(u.toolCallId) ?? 3 : toolKind(u.kind);
+      tool(io,kind,phase(u.status,begin ? 0 : 1));
+      tools.set(u.toolCallId,kind);
+      break;
+    }
+    case 'config_option_update': case 'current_mode_update':
+      fail('Denied');
+      break;
+    case 'agent_thought_chunk': case 'user_message_chunk': case 'usage_update':
+    case 'available_commands_update': case 'session_info_update': case 'plan': break;
+    default: fail('MalformedReply');
+    }
+  }));
+  const transport = site.connect(io.until);
+  io.onClose(() => transport.close(),() => transport.force());
+  if (transport.failure)
+    transport.failure.then(code => io.reject(code),() => io.reject('Transport'));
+  const cx = app.connect(transport.stream);
+  const options = {cancellationSignal:io.signal,stopWaitingOnCancel:true};
+  io.onClose(() => cx.close());
+  const init = await cx.agent.request('initialize',{
+    protocolVersion:PROTOCOL_VERSION,clientInfo:{name:'parley',version:'1'},clientCapabilities:{}
+  },options);
+  io.alive();
+  permitted(init?.protocolVersion === 1 && init.agentCapabilities?.sessionCapabilities?.close);
+  const session = await cx.agent.request('session/new',{cwd:site.root,mcpServers:[]},options);
+  if (typeof session?.sessionId !== 'string' || !session.sessionId || session.sessionId.length > 1024)
+    fail('LostSession');
+  sessionId = session.sessionId;
+  io.onClose(() => cx.agent.request('session/close',{sessionId}));
+  io.alive();
+  // Absent options cannot verify the model. Present options must be well formed.
+  permitted(session.configOptions != null);
+  replyCheck(Array.isArray(session.configOptions) && session.configOptions.every(object));
+  const models = session.configOptions.filter(o => o.category === 'model');
+  permitted(models.length === 1 && models[0].currentValue === io.d.model);
+  io.onCancel(() => cx.agent.notify('session/cancel',{sessionId}));
+  io.start();
+  const result = await cx.agent.request('session/prompt',{
+    sessionId,prompt:[{type:'text',text:io.prompt}]
+  },options);
+  io.alive();
+  reader.flush();
+  switch (result?.stopReason) {
+  case 'end_turn': io.reply(final.subarray(0,at)); break;
+  case 'max_tokens': fail('Over'); break;
+  case 'max_turn_requests': fail('Limited'); break;
+  case 'refusal': fail('Refused'); break;
+  case 'cancelled': fail('Cancelled'); break;
+  default: fail('MalformedReply');
+  }
+}
+
+const codexKeys = ['input_tokens','output_tokens','cached_input_tokens',
+                   'cache_write_input_tokens','reasoning_output_tokens'];
+
+const restrictedFeatures = [
+  'unbounded_connection_retries','api_key_model_discovery','shell_tool','shell_snapshot',
+  'unified_exec_tty','code_mode_host','multi_agent','multi_agent_v2','apps','plugins',
+  'remote_plugin','plugin_sharing','hooks','memories','daemon_auto_start','daemon_updates',
+  'workspace_dependencies','skill_mcp_dependency_install','browser_use','browser_use_external',
+  'computer_use','image_generation','goals','system_proxy_fallback','tool_suggest','unified_exec'
+];
+
+function codexOptions(turn) {
+  return {
+    project_doc_max_bytes:0,web_search:'disabled',analytics:{enabled:false},
+    check_for_update_on_startup:false,
+    features:Object.fromEntries(restrictedFeatures.map(k => [k,false])),
+    sandbox_workspace_write:{exclude_tmpdir_env_var:true,exclude_slash_tmp:true,
+                             writable_roots:[],network_access:false},
+    model_provider:'parley',
+    model_providers:{parley:{name:'OpenAI',wire_api:'responses',requires_openai_auth:true,
+      base_url:'https://api.openai.com/v1',
+      supports_websockets:false,request_max_retries:0,stream_max_retries:0,
+      stream_idle_timeout_ms:turn}}
+  };
+}
+
+/* The profile is fixed. No string supplied by a program or operator is
+   evaluated as part of a profile, a shell command or a config key. */
+const readProfile = '(version 1)(allow default)(deny file-write*)(deny process-fork)' +
+  '(deny process-exec)(allow process-exec (literal (param "PROGRAM")))' +
+  '(deny network-inbound)(deny network-bind)';
+const writeProfile = readProfile + '(allow file-write* (subpath (param "WORKSPACE")))' +
+  '(deny file-write-mode (literal (param "WORKSPACE")))' +
+  '(deny file-write-unlink (literal (param "WORKSPACE")))';
+
+export function sandboxArgs(path,root,mode,args,offline = false) {
+  permitted(integer(mode,1));
+  return ['-D','PROGRAM='+path,'-D','WORKSPACE='+root,'-p',
+          (mode ? writeProfile : readProfile)+(offline ? '(deny network*)' : ''),path,...args];
+}
+
+export function acpCommand() {
+  return ['acp','--sandbox','--disable-telemetry','--include-default-customizations=false'];
+}
+
+/* Rebuild the small, fixed subset of SDK argv we accept. Always launch
+   from this list after a full comparison, never from user input. */
+export function codexArgs(d,root) {
+  permitted(d.provider === 1 && integer(d.mode,1) && modelId(d.model));
+  const args = ['exec','--experimental-json'];
+  function flatten(options,prefix) {
+    for (const [key,value] of Object.entries(options)) {
+      const path = prefix + key;
+      if (object(value)) flatten(value,path+'.');
+      else args.push('--config',path+'='+JSON.stringify(value));
+    }
+  }
+  flatten(codexOptions(d.turn),'');
+  args.push('--model',d.model,'--sandbox',d.mode ? 'workspace-write' : 'read-only',
+            '--cd',root,'--skip-git-repo-check',
+            '--config','sandbox_workspace_write.network_access=false',
+            '--config','web_search="disabled"','--config','approval_policy="never"');
+  return args;
+}
+
+export function featureArgs(d,root) {
+  const args = codexArgs(d,root), flags = [];
+  for (let i = 2; i < args.length; ++i)
+    if (args[i] === '--config') flags.push('--config',args[++i]);
+  return [...flags,'features','list'];
+}
+
+/* In 0.177.4 unified_exec and daemon_updates can remain enabled.
+   Require shell tools and daemon startup off in all cases. Both
+   executor paths also require the process restrictions above. */
+export function verifyFeatures(report,profile) {
+  const seen = new Set();
+  for (const line of report.split('\n')) {
+    const [key,state,value,...rest] = line.trim().split(/\s+/);
+    if (!restrictedFeatures.includes(key)) continue;
+    permitted(!seen.has(key) && !rest.length && (state === 'stable' || state === 'deprecated'));
+    const blockedByHost = (key === 'unified_exec' || key === 'daemon_updates') &&
+      (profile === readProfile || profile === writeProfile);
+    permitted(value === 'false' || (value === 'true' && blockedByHost));
+    seen.add(key);
+  }
+  permitted(seen.size === restrictedFeatures.length);
+}
+
+/* A bounded, one-way relay precedes SDK 0.177.4's line reader. Discard
+   stderr at spawn. A success is provisional through EOF and exit. */
+export async function codexFrames(stream,exit,send,check = () => {},fatalCheck = check) {
+  let completed;
+  for await (const event of readFrames(stream)) {
+    replyCheck(!completed);
+    const {type,item} = event;
+    switch (type) {
+    case 'thread.started':
+      replyCheck(typeof event.thread_id === 'string' && event.thread_id.length <= 1024);
+      await send({type,thread_id:event.thread_id});
+      break;
+    case 'turn.started': await send({type}); break;
+    case 'item.started': case 'item.updated': case 'item.completed':
+      switch (item?.type) {
+      case 'agent_message':
+        replyCheck(typeof item.text === 'string');
+        bounded(item.text.length <= MAX_TEXT);
+        await send({type,item:{type:item.type,text:item.text}});
+        break;
+      case 'command_execution': case 'file_change': case 'web_search': case 'mcp_tool_call':
+        await send({type,item:{type:item.type,status:item.status}});
+        break;
+      case 'error': case 'reasoning': case 'todo_list': break;
+      default: fail('MalformedReply');
+      }
+      break;
+    case 'error': case 'turn.failed': fail(classify(event.error ?? event)); break;
+    case 'turn.completed': {
+      const values = countsOf(event.usage,codexKeys);
+      const usage = {};
+      values.forEach((v,i) => { if (v !== null) usage[codexKeys[i]] = Number(v); });
+      completed = {type,usage,parleyCacheWriteAbsent:values[3] === null};
+      break;
+    }
+    default: fail('MalformedReply');
+    }
+  }
+  // A watchdog, spawn or stdout fault outranks the exit status; stdin
+  // EPIPE is checked before forwarding a provisional success.
+  const status = await exit;
+  fatalCheck();
+  if (status !== 0) fail('ProcessExit');
+  check();
+  replyCheck(!!completed);
+  await send(completed);
+}
+
+function faultName(code,reason) {
+  replyCheck(integer(code,7) && (code === 7 ? integer(reason,4) : reason === undefined));
+  return code === 7 ? reasons[reason] : faultNames[code];
+}
+
+export function encodePoint(v) {
+  if (!v.bytes) return v;
+  const point = {type:v.type,tag:v.tag,text:text(v.bytes,'MalformedReply')};
+  if (v.counts) point.counts = v.counts.map(n => n === null ? null : String(n));
+  return point;
+}
+
+/* Child stdout is data, including when a provider prints unexpectedly.
+   Recreate only closed records. Never forward a child's diagnostics. */
+export function processPoint(d,frame) {
+  const {type,tag} = frame;
+  if (type === 'E') {
+    replyCheck(integer(tag,2));
+    if (tag === 2) {
+      replyCheck(integer(frame.kind,3) && integer(frame.phase,4));
+      return {type,tag,kind:frame.kind,phase:frame.phase};
+    }
+    return {type,tag,bytes:checkedBytes(frame.text,d.bytes)};
+  }
+  replyCheck(type === 'R' && integer(tag,1));
+  if (tag === 1) return providerFault(faultName(frame.fault,frame.reason));
+  replyCheck(Array.isArray(frame.counts) && frame.counts.length === 5);
+  let counts;
+  try { counts = frame.counts.map(usageCount); } catch { fail('MalformedReply'); }
+  return {type,tag,bytes:checkedBytes(frame.text,d.reply),counts};
+}
+
+async function codexTurn(io, site) {
+  const {d} = io;
+  const env = site.paths ? {PARLEY_CODEX:ticket(site,false,io.until),
+                            CODEX_API_KEY:apiKey('CODEX_API_KEY')} : {};
+  const client = new site.sdk.Codex({
+    codexPathOverride:site.path,env,config:codexOptions(d.turn)
+  });
+  const thread = client.startThread({
+    workingDirectory:site.root, sandboxMode:d.mode ? 'workspace-write' : 'read-only',
+    model:d.model,approvalPolicy:'never',webSearchMode:'disabled',
+    skipGitRepoCheck:true,networkAccessEnabled:false
+  });
+  if (thread.id !== null) fail('LostSession');
+  io.start();
+  let iterator, relayPid = 0, childPid = 0;
+  const untrack = () => {
+    if (childPid > 0) { trackChild(childPid,false,false); childPid = 0; }
+    if (relayPid > 0) { trackChild(relayPid,false,false); relayPid = 0; }
+  };
+  const forceStop = () => {
+    if (childPid > 0) { try { process.kill(childPid,'SIGKILL'); } catch {} }
+    if (relayPid > 0) { try { process.kill(relayPid,'SIGKILL'); } catch {} }
+    untrack();
+  };
+  const pendingStream = thread.runStreamed(io.prompt,{signal:io.signal});
+  io.onClose(async () => {
+    try {
+      if (!iterator) {
+        const opened = await pendingStream.catch(() => null);
+        if (typeof opened?.events?.[Symbol.asyncIterator] === 'function')
+          iterator = opened.events[Symbol.asyncIterator]();
+      }
+      if (iterator) await iterator.return?.();
+    } finally { untrack(); }
+  }, forceStop);
+  const {events} = await pendingStream;
+  replyCheck(typeof events?.[Symbol.asyncIterator] === 'function');
+  if (!iterator) iterator = events[Symbol.asyncIterator]();
+  let session = false, started = false, final, total, frames = 0;
+  // Implicit AsyncIteratorClose can hang before publishing an earlier
+  // overflow or protocol fault. Bound return() with the cleanup timer.
+  for (;;) {
+    io.alive();
+    const {value:event,done} = await iterator.next();
+    if (done) break;
+    io.alive();
+    bounded(++frames <= MAX_FRAMES);
+    if (total) continue;
+    replyCheck(typeof event?.type === 'string');
+    if (event.type === 'thread.started') {
+      if (session || typeof event.thread_id !== 'string' || !event.thread_id) fail('LostSession');
+      if (site.paths) {
+        if (integer(event.parleyPid) && event.parleyPid > 0) {
+          relayPid = event.parleyPid;
+          trackChild(relayPid,false,true);
+        }
+        if (integer(event.parleyChildPid) && event.parleyChildPid > 0) {
+          childPid = event.parleyChildPid;
+          trackChild(childPid,false,true);
+        }
+      }
+      session = true;
+      continue;
+    }
+    if (event.type === 'turn.failed' && event.error?.parleyFault !== undefined)
+      fail(faultName(event.error.parleyFault,event.error.parleyReason));
+    if (event.type === 'error' || event.type === 'turn.failed')
+      fail(classify(event.error ?? event));
+    if (!session) fail('LostSession');
+    if (event.type === 'turn.started') {
+      permitted(!started);
+      started = true;
+      continue;
+    }
+    replyCheck(started);
+    if (event.type === 'turn.completed') {
+      replyCheck(final !== undefined);
+      total = countsOf(event.usage,codexKeys);
+      /* SDK 0.177.4 inserts zero on absence. The bounded CLI bridge
+         carries the original presence bit in the enclosing event. */
+      if (event.parleyCacheWriteAbsent === true) total[3] = null;
+      continue;
+    }
+    const status = ['item.started','item.updated','item.completed'].indexOf(event.type);
+    const item = event.item;
+    replyCheck(status >= 0 && typeof item?.type === 'string');
+    switch (item.type) {
+    case 'agent_message': {
+      const bytes = checkedBytes(item.text,d.bytes);
+      io.notice({type:'E',tag:1,bytes});
+      if (status === 2) final = bytes;
+      break;
+    }
+    case 'command_execution': case 'file_change': case 'web_search': case 'mcp_tool_call':
+      tool(io,toolKind(item.type),phase(item.status,status));
+      break;
+    case 'reasoning': case 'todo_list': case 'error': break;
+    default: fail('MalformedReply');
+    }
+  }
+  replyCheck(!!total);
+  io.reply(final,total);
+}
+
+const piKeys = ['input','output','cacheRead','cacheWrite','reasoning'];
+
+/* Pi's OpenAI bridge subtracts cached tokens from input and supplies
+   zeros for absent fields. Preserve the original counts at the point
+   where we can still distinguish these cases. */
+function piData(io,event) {
+  replyCheck(typeof event.type === 'string' && !io.wireCounts);
+  const {response} = event;
+  switch (event.type) {
+  case 'response.completed': {
+    replyCheck(object(response));
+    const usage = response.usage;
+    const [input,output] = countsOf(usage,['input_tokens','output_tokens']);
+    const [read,written] = countsOf(usage?.input_tokens_details,['cached_tokens','cache_write_tokens']);
+    const [reasoning] = countsOf(usage?.output_tokens_details,['reasoning_tokens']);
+    io.wireCounts = [input,output,read,written,reasoning];
+    break;
+  }
+  case 'response.refusal.delta': case 'response.refusal.done': fail('Refused'); break;
+  case 'response.failed': case 'error': fail(classify(response?.error ?? event.error ?? event)); break;
+  case 'response.incomplete':
+    if (response?.incomplete_details?.reason === 'max_output_tokens') fail('Over');
+    if (response?.incomplete_details?.reason === 'content_filter') fail('Refused');
+    fail('MalformedReply');
+  }
+}
+
+async function* piLines(io,body) {
+  for await (const line of lines(body)) {
+    io.alive();
+    const s = text(line,'MalformedReply').replace(/\r$/,'');
+    // SSE also ends a line at a bare CR. Refuse it so that every line
+    // forwarded to the SDK parser is the line checked here.
+    replyCheck(!s.includes('\r'));
+    if (s.startsWith('data:')) {
+      const data = s.slice(5).trimStart();
+      if (data === '[DONE]') replyCheck(!!io.wireCounts);
+      else piData(io,frameObject(encode.encode(data)));
+    } else replyCheck(!s || s.startsWith(':') || s.startsWith('event:'));
+    const out = room(line.length+1);
+    out.set(line);
+    out[line.length] = 10;
+    yield out;
+  }
+  replyCheck(!!io.wireCounts);
+}
+
+export function piFetch(io,request) {
+  let used = false;
+  function reject(err) {
+    const code = classify(err);
+    io.reject(code);
+    return new Refusal(code);
+  }
+  return async (url,options) => {
+    try {
+      io.alive();
+      const endpoint = 'https://api.openai.com/v1/responses';
+      permitted(!used && String(url) === endpoint && options?.method === 'POST');
+      used = true;
+      const body = frameObject(checkedBytes(options.body,FRAME_BYTES));
+      permitted(body.model === io.d.model && body.stream === true &&
+                !body.previous_response_id && (body.tools === undefined ||
+                  (Array.isArray(body.tools) && !body.tools.length)));
+      const signal = options.signal ? AbortSignal.any([options.signal,io.signal]) : io.signal;
+      let response;
+      try { response = await request(endpoint,{...options,redirect:'error',signal}); }
+      catch (e) {
+        const code = classify(e);
+        fail(code === 'UnknownReason' ? 'Transport' : code);
+      }
+      if (!response.ok) {
+        void drain(() => response.body?.cancel());
+        fail(classify(response));
+      }
+      if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+        void drain(() => response.body?.cancel());
+        fail('MalformedReply');
+      }
+      const data = piLines(io,response.body);
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          try {
+            const {value,done} = await data.next();
+            if (done) controller.close();
+            else controller.enqueue(value);
+          } catch (e) { controller.error(reject(e)); }
+        },
+        cancel() { return drain(() => data.return()); }
+      }),{status:response.status,headers:response.headers});
+    } catch (e) { throw reject(e); }
+  };
+}
+
+function piOptions(d, site) {
+  const {sdk,root:cwd,home:agentDir} = site;
+  const settingsManager = sdk.SettingsManager.inMemory({
+    retry:{enabled:false,maxRetries:0,provider:{maxRetries:0,timeoutMs:d.turn}},
+    compaction:{enabled:false},cacheWarming:'off'
+  });
+  const resourceLoader = new sdk.DefaultResourceLoader({
+    cwd,agentDir,settingsManager,noExtensions:true,noSkills:true,noContextFiles:true,
+    noPromptTemplates:true,noThemes:true,systemPrompt:'Answer the given prompt. No tools.'
+  });
+  return {cwd,agentDir,settingsManager,resourceLoader,sessionManager:sdk.SessionManager.inMemory(cwd),
+          tools:[],noTools:'all',thinkingLevel:'off'};
+}
+
+/* A fixed built-in model on an isolated runtime. Limit the model call
+   itself, independently of the session's automatic retry settings. */
+export async function openPiSession(io, site) {
+  const {d} = io, opts = piOptions(d,site);
+  const {resourceLoader:loader,settingsManager:settings} = opts;
+  // The default store creates auth.json even on an availability check.
+  // Only the provider-specific environment in the isolated child can
+  // supply an API key. There is no file, login or refresh workflow.
+  const credentials = {
+    async read() {}, async list() { return []; },
+    async modify() { fail('Denied'); }, async delete() { fail('Denied'); }
+  };
+  const runtime = await site.sdk.ModelRuntime.create({
+    credentials,modelsPath:null,allowModelNetwork:false,signal:io.signal
+  });
+  if (typeof runtime.dispose === 'function') io.onClose(() => runtime.dispose());
+  io.alive();
+  const model = runtime.getAvailableSnapshot().find(m => m.provider === 'openai' && m.id === d.model);
+  if (!model || !runtime.hasConfiguredAuth(model.provider)) fail('Unavailable');
+  permitted(model.api === 'openai-responses');
+  await loader.reload();
+  io.alive();
+  const extensions = loader.getExtensions();
+  permitted(!extensions.extensions.length && !extensions.errors.length &&
+            !loader.getAgentsFiles().agentsFiles.length &&
+            settings.getProviderRetrySettings().maxRetries === 0 &&
+            settings.getCacheWarmingMode() === 'off');
+  let requested = false;
+  const modelRuntime = new Proxy(runtime,{
+    get(target,key) {
+      if (key === 'streamSimple') return (selected,context,options) => {
+        io.alive();
+        if (!io.started?.() || requested || selected?.id !== d.model ||
+            selected.provider !== model.provider ||
+            selected.api !== 'openai-responses' || selected.baseUrl !== model.baseUrl ||
+            options?.maxRetries !== 0 || context?.tools?.length) {
+          io.reject?.('Denied');
+          fail('Denied');
+        }
+        requested = true;
+        return target.streamSimple(selected,context,site.request ?
+          {...options,fetch:piFetch(io,site.request)} : options);
+      };
+      const value = Reflect.get(target,key,target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }
+  });
+  const {session} = await site.sdk.createAgentSession({...opts,modelRuntime,model});
+  io.onClose(() => session.dispose());
+  io.alive();
+  permitted(session.model?.id === model.id && session.model.provider === model.provider &&
+            !session.getActiveToolNames().length && !session.messages.length &&
+            session.autoRetryEnabled === false && session.autoCompactionEnabled === false);
+  return session;
+}
+
+async function piTurn(io, site) {
+  const session = await openPiSession(io,site);
+  const reader = new DeltaReader(io);
+  let final, total, ended = false;
+  const off = session.subscribe(event => io.callback(() => {
+    if (ended) return;
+    replyCheck(typeof event?.type === 'string');
+    switch (event.type) {
+    case 'message_update': {
+      const part = event.assistantMessageEvent;
+      replyCheck(typeof part?.type === 'string');
+      if (part.type === 'text_delta') reader.push(part.delta);
+      if (part.type === 'text_end') reader.flush();
+      break;
+    }
+    case 'tool_execution_start': case 'tool_execution_update': case 'tool_execution_end':
+      reader.flush();
+      tool(io,toolKind(event.toolName),event.type === 'tool_execution_start' ? 0 :
+        event.type === 'tool_execution_update' ? 1 : event.isError ? 3 : 2);
+      break;
+    case 'message_end': {
+      const m = event.message;
+      if (m?.role !== 'assistant') return;
+      reader.flush();
+      if (m.stopReason === 'aborted') fail('Cancelled');
+      if (m.stopReason === 'length') fail('Over');
+      if (m.stopReason === 'refusal') fail('Refused');
+      if (m.stopReason === 'error') fail(classify(m.error ?? m));
+      replyCheck(m.stopReason === 'stop' || m.stopReason === 'toolUse');
+      const usage = countsOf(m.usage,piKeys);
+      total = total ? total.map((n,i) => {
+        if (n === null || usage[i] === null) return null;
+        const sum = n + usage[i];
+        replyCheck(sum <= 18446744073709551615n);
+        return sum;
+      }) : usage;
+      final = m;
+      break;
+    }
+    case 'auto_retry_start': case 'auto_compaction_start':
+    case 'summarization_retry_attempt_start': fail('Denied'); break;
+    case 'agent_end': ended = true; break;
+    default: break;
+    }
+  }));
+  io.onClose(off);
+  io.onCancel(() => session.abort());
+  io.start();
+  await session.prompt(io.prompt,{expandPromptTemplates:false});
+  io.alive();
+  reader.flush();
+  replyCheck(ended && final?.stopReason === 'stop' && Array.isArray(final.content));
+  const out = room(io.d.reply);
+  let n = 0, found = false;
+  bounded(final.content.length <= MAX_FRAMES);
+  for (const part of final.content) {
+    replyCheck(typeof part?.type === 'string');
+    if (part.type !== 'text') continue;
+    const bytes = checkedBytes(part.text,out.length-n);
+    out.set(bytes,n);
+    n += bytes.length;
+    found = true;
+  }
+  replyCheck(found);
+  if (site.request) replyCheck(!!io.wireCounts);
+  io.reply(out.subarray(0,n),io.wireCounts ?? total);
+}
+
+/* Production has one resolver. No flags, environment values or workflow
+   bytes can assert an ACP policy, install a connector or select a binary. */
+const PREFLIGHT_CODES = ['Denied','UnaccountedWork','UnsupportedHost','UnsupportedDeadline','Expired'];
+const PROBE_MS = 15000;
+
+function checkLiveHost() {
+  permitted(process.platform === 'darwin' && process.arch === 'arm64');
+  // Node can propagate coverage even when spawn has an explicit env.
+  try {
+    permitted(!process.env.NODE_PATH && !process.env.NODE_OPTIONS && !process.env.NODE_V8_COVERAGE);
+  } catch { fail('Denied'); }
+}
+
+function trackChild(pid,group,active) {
+  if (!isMainThread && parentPort && pid > 0) {
+    try { parentPort.postMessage({child:true,pid,group:!!group,active}); } catch {}
+  }
+}
+
+function apiKey(name) {
+  let key;
+  try { key = process.env[name]; } catch { fail('Denied'); }
+  if (!key || key.length > 4096 || /[^!-~]/.test(key)) fail('Unavailable');
+  return key;
+}
+
+function cleanEnv(paths) {
+  return {HOME:paths.home.path,PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'};
+}
+
+async function nativeCli(paths,isCancelled = null) {
+  const path = paths.sdk.path+'/bin/codex';
+  try {
+    const info = await fingerprintAsync(path,{size:CODEX_NATIVE.size,executable:true},isCancelled);
+    if (info.digest !== CODEX_NATIVE.digest) fail('Unavailable');
+    return path;
+  } catch (e) {
+    const code = classify(e);
+    if (code === 'Denied' || code === 'Cancelled') fail(code);
+    fail('Unavailable');
+  }
+}
+
+function writeAsync(fd,bytes) {
+  return new Promise((resolve,reject) => {
+    let n = 0;
+    function step() {
+      if (n >= bytes.length) return resolve();
+      fsWrite(fd,bytes,n,bytes.length-n,null,(err,count) => {
+        if (err || !count) return reject(new Refusal('OutputFailure'));
+        n += count;
+        step();
+      });
+    }
+    step();
+  });
+}
+
+function frameWriteAsync(point) {
+  return writeAsync(1,encode.encode(JSON.stringify(point)+'\n'));
+}
+
+async function inputBytes(stream,max) {
+  const data = room(max);
+  let used = 0;
+  for await (const part of stream) {
+    replyCheck(part instanceof Uint8Array);
+    bounded(part.length <= max-used);
+    data.set(part,used);
+    used += part.length;
+  }
+  return data.subarray(0,used);
+}
+
+/* Use a positive pid owned by this turn only. The profile disallows
+   execution of helpers, shells and other binaries. Never inherit stderr
+   or startup options. There is a watchdog even during preflight. */
+function childProcess(paths,d,program,args,env,until,offline = false,sandboxMode = d.mode) {
+  recheck(paths,d.mode);
+  return monitored(sandbox,sandboxArgs(program,paths.root.path,sandboxMode,args,offline),
+                   paths.root.path,env,until);
+}
+
+/* A group child leads a new process group, so stopping it also stops
+   the sandboxed processes it started. Deno may refuse a group signal
+   without full run permission. Then send catchable SIGTERM first so a
+   relay can kill its child before escalating to SIGKILL. */
+function monitored(program,args,cwd,env,until,group = false) {
+  remainingTime(until,MAX_TIME);
+  const child = spawn(program,args,{cwd,stdio:['pipe','pipe','ignore'],shell:false,env,
+                                    detached:group});
+  let closed = false, groupDone = !group, cause, stdinCause, ignoreStdoutAbort = false, killTimer;
+  trackChild(child.pid,group,true);
+  const killGroup = () => {
+    if (groupDone || !(child.pid > 0)) return true;
+    try {
+      process.kill(-child.pid,'SIGKILL');
+      groupDone = true;
+      return true;
+    } catch (e) {
+      if (e?.code === 'ESRCH') { groupDone = true; return true; }
+      return false;
+    }
+  };
+  const forceKill = () => {
+    clearTimeout(killTimer);
+    if (group && killGroup()) {
+      trackChild(child.pid,group,false);
+      return;
+    }
+    if (!closed) { try { child.kill('SIGKILL'); } catch {} }
+    trackChild(child.pid,group,false);
+  };
+  const stop = () => {
+    clearTimeout(killTimer);
+    if (group && killGroup()) {
+      trackChild(child.pid,group,false);
+      return;
+    }
+    if (!closed) {
+      if (group) {
+        try { child.kill('SIGTERM'); } catch {}
+        killTimer = setTimeout(() => {
+          if (!closed) { try { child.kill('SIGKILL'); } catch {} }
+        }, 50);
+        killTimer.unref?.();
+      } else {
+        try { child.kill('SIGKILL'); } catch {}
+      }
+    }
+    if (closed || !group) trackChild(child.pid,group,false);
+  };
+  const timeout = setTimeout(() => { cause ??= 'TimedOut'; stop(); },
+    Math.min(MAX_TIME,Math.max(0,Math.floor(until-instant()))));
+  const exit = new Promise(resolve => {
+    child.once('error',e => { cause ??= classify(e); });
+    child.stdin.on('error',e => {
+      if (e?.code === 'EPIPE') stdinCause ??= 'Transport';
+      else cause ??= 'Transport';
+    });
+    child.stdout.on('error',e => {
+      if (ignoreStdoutAbort && (e?.code === 'ABORT_ERR' || e?.name === 'AbortError')) return;
+      cause ??= 'Transport';
+    });
+    child.once('close',(code,signal) => {
+      closed = true;
+      clearTimeout(timeout);
+      clearTimeout(killTimer);
+      if (group) killGroup();
+      trackChild(child.pid,group,false);
+      resolve(signal ? null : code);
+    });
+  });
+  return {
+    child,stop,forceKill,exit,
+    detachStdout() { ignoreStdoutAbort = true; },
+    check(strictStdin = true) {
+      if (cause) fail(cause);
+      if (strictStdin && stdinCause) fail(stdinCause);
+    },
+    fatalCheck() { if (cause) fail(cause); }
+  };
+}
+
+async function codexProbe(paths,d,cutoff,onHandle = null,isCancelled = null) {
+  const program = await nativeCli(paths,isCancelled);
+  const env = {...cleanEnv(paths),CODEX_HOME:paths.home.path};
+  const until = Math.min(cutoff,instant()+PROBE_MS);
+  async function probe(args,size) {
+    if (isCancelled?.()) fail('Cancelled');
+    // Probes never write. Check the turn's roots, then run read-only.
+    const p = childProcess(paths,d,program,args,env,until,true,0);
+    onHandle?.(p);
+    try {
+      p.child.stdin.end();
+      const value = text(await inputBytes(p.child.stdout,size),'Unavailable');
+      const status = await p.exit;
+      p.check();
+      permitted(status === 0);
+      return value;
+    } finally { p.forceKill(); onHandle?.(undefined); }
+  }
+  if ((await probe(['--version'],128)).trim() !== CODEX_NATIVE.version) fail('Unavailable');
+  verifyFeatures(await probe(featureArgs(d,paths.root.path),MAX_TEXT),
+                 d.mode ? writeProfile : readProfile);
+}
+
+/* timeOrigin follows the wall clock when each process or worker starts.
+   Pass a relative budget across that boundary, never an absolute time,
+   so a clock step between the two starts cannot move a deadline. */
+function ticket(site,probe,until) {
+  const {paths,offset,cap} = site;
+  const remaining = remainingTime(until,MAX_TIME);
+  return JSON.stringify({paths,offset,cap,probe,remaining,hash:moduleSHA384,parent:process.pid});
+}
+
+/* Exercise the exact shebang and executable before the workflow grant.
+   In particular a Deno parent must establish the Node relay pin too. */
+async function probeRelay(site,d) {
+  const until = Math.min(site.cutoff,instant()+PROBE_MS);
+  recheck(site.paths,d.mode);
+  const p = monitored(site.paths.self.path,codexArgs(d,site.root),site.home,
+                      {PARLEY_CODEX:ticket(site,true,until)},until,true);
+  try {
+    p.child.stdin.end();
+    const body = await inputBytes(p.child.stdout,2048);
+    const status = await p.exit;
+    p.check();
+    permitted(status === 0);
+    const value = frameObject(body);
+    if (typeof value.preflight === 'string' && PREFLIGHT_CODES.includes(value.preflight))
+      fail(value.preflight);
+    if (value.type === 'turn.failed')
+      fail(faultName(value.error?.parleyFault,value.error?.parleyReason));
+    if (value.engine !== NODE_VERSION) fail('UnsupportedHost');
+    permitted(value.ready === moduleSHA384);
+  } finally { p.stop(); }
+}
+
+async function liveSite(live,d,offset) {
+  const {paths,cap} = live;
+  permitted(modelId(d.model));
+  const site = {paths,cap,offset,cutoff:live.cutoff,root:paths.root.path,home:paths.home.path,
+                sandbox:d.mode,retries:0,extraPrompts:0};
+  try {
+    if (d.provider === 2) {
+      permitted(!d.mode);
+      isolatedPi.set(site,d);
+      await piProcess(site,null);
+    } else {
+      recheck(paths,d.mode);
+      Object.assign(site,await installedProvider(d.provider,paths.sdk.path));
+      if (d.provider === 0) {
+        // agy 1.5.14 cannot attest the retry and extension controls.
+        // No permission callback can establish these before prompting.
+        checkSite(d,site);
+      } else {
+        accessSync(paths.self.path,constants.X_OK);
+        if (isDeno) {
+          const command = paths.self.path;
+          permitted(Deno.permissions.querySync({name:'run',command}).state === 'granted');
+        }
+        checkSite(d,site);
+        await probeRelay(site,d);
+        apiKey('CODEX_API_KEY');
+        site.path = paths.self.path;
+      }
+    }
+    return Object.freeze(site);
+  } catch (e) {
+    const code = classify(e);
+    if (code === 'TimedOut') fail('UnsupportedDeadline');
+    if (PREFLIGHT_CODES.includes(code)) fail(code);
+    fail('Unavailable');
+  }
+}
+
+function imageDescriptors(image) {
+  const m = image.manifest;
+  const noop = () => -1;
+  let instance, mem;
+  try {
+    instance = new WebAssembly.Instance(image.module,{parley:{start:noop,wait:noop,read:noop,cancel:noop}});
+    mem = new DataView(instance.exports.memory.buffer);
+  } catch { fail('NoCapacity'); }
+  valid(mem.byteLength === m.pages * 65536 && !word(mem,0) && !word(mem,4));
+  return checkDescriptors(mem,m);
+}
+
+/* The SDK starts this same file as its executable. A child has no
+   general command mode. Re-open the image and recover the descriptor
+   by offset, constrain the cap and compare every generated argument. */
+function childSite(image,encoded,provider) {
+  checkLiveHost();
+  permitted(typeof encoded === 'string' && encoded.length <= 16384);
+  const t = JSON.parse(encoded);
+  permitted(t.parent === process.ppid && t.hash === moduleSHA384 && integer(t.cap,64) &&
+            t.cap >= image.manifest.p && t.cap > 0 && typeof t.probe === 'boolean' &&
+            t.paths?.self?.path === fileURLToPath(import.meta.url));
+  preflight(image.manifest,[],environment());
+  const d = imageDescriptors(image).get(t.offset);
+  permitted(d && d.provider === provider && modelId(d.model));
+  permitted(integer(t.remaining,t.probe ? PROBE_MS : d.turn));
+  const until = instant()+t.remaining;
+  remainingTime(until,d.turn);
+  recheck(t.paths,d.mode);
+  return {...t,d,until};
+}
+
+async function codexChild(image,argv) {
+  let processHandle, watch, limitTimer, cancelled = false, isProbe = false;
+  const stop = (exitNow = false) => {
+    cancelled = true;
+    processHandle?.forceKill?.();
+    if (exitNow) {
+      clearInterval(watch);
+      clearTimeout(limitTimer);
+      try { process.stdin.destroy(); } catch {}
+      process.exit(1);
+    }
+  };
+  const onTerm = () => stop(true);
+  /* Never open the stdout stream object here. Writes use async fd 1 I/O
+     so fd 1 stays blocking and SIGTERM/watch remain responsive if stdout stalls. */
+  process.once('SIGTERM',onTerm);
+  try {
+    try { isProbe = JSON.parse(process.env.PARLEY_CODEX).probe === true; } catch {}
+    const {paths,d,probe,until,parent} = childSite(image,process.env.PARLEY_CODEX,1);
+    isProbe = probe;
+    const isCancelled = () => cancelled || process.ppid !== parent;
+    // Nothing kills this relay's child when the launcher dies abruptly.
+    watch = setInterval(() => { if (process.ppid !== parent) stop(true); },25);
+    watch.unref?.();
+    limitTimer = setTimeout(() => stop(true),Math.max(0,Math.floor(until-instant())));
+    limitTimer.unref?.();
+    const args = codexArgs(d,paths.root.path);
+    permitted(argv.length === args.length && args.every((s,i) => s === argv[i]));
+    if (probe) {
+      permitted(!process.env.CODEX_API_KEY);
+      await inputBytes(process.stdin,0);
+      await codexProbe(paths,d,until,h => { processHandle = h; },isCancelled);
+      await frameWriteAsync({ready:moduleSHA384,engine:process.version});
+      return 0;
+    }
+    const data = await inputBytes(process.stdin,MAX_TEXT);
+    text(data,'MalformedReply');
+    const env = {...cleanEnv(paths),CODEX_HOME:paths.home.path,CODEX_API_KEY:apiKey('CODEX_API_KEY')};
+    const program = await nativeCli(paths,isCancelled);
+    const flags = ['--ignore-user-config','--ignore-rules','--ephemeral','--strict-config'];
+    if (isCancelled()) fail('Cancelled');
+    processHandle = childProcess(paths,d,program,[...args,...flags,'-'],env,until);
+    const p = processHandle;
+    p.child.stdin.end(data);
+    await codexFrames(p.child.stdout,p.exit,frame => frameWriteAsync(
+      frame.type === 'thread.started'
+        ? {...frame,parleyPid:process.pid,parleyChildPid:p.child.pid} : frame
+    ),() => p.check(true),() => p.fatalCheck());
+  } catch (e) {
+    // A recorded watchdog, spawn or stdout fault explains a truncated stream.
+    let code = classify(e);
+    try { processHandle?.fatalCheck(); } catch (c) { code = classify(c); }
+    if (isProbe && ['UnsupportedHost','UnsupportedDeadline','UnaccountedWork','Expired'].includes(code)) {
+      await frameWriteAsync({preflight:code}).catch(() => {});
+    } else {
+      const f = providerFault(code);
+      await frameWriteAsync({type:'turn.failed',error:{parleyFault:f.fault,parleyReason:f.reason}}).catch(() => {});
+    }
+  } finally {
+    clearInterval(watch);
+    clearTimeout(limitTimer);
+    stop(false);
+    process.off('SIGTERM',onTerm);
+  }
+  return 0;
+}
+
+/* Pi runs in a separate process with no inherited home or extension
+   search path. First construct and dispose a session without a prompt.
+   Each granted turn starts a fresh process under the same read policy. */
+async function piProcess(site,io) {
+  const d = isolatedPi.get(site), {paths} = site;
+  const runtime = realpathSync(isDeno ? '/opt/homebrew/bin/deno' : '/opt/homebrew/bin/node');
+  const until = io ? io.until : Math.min(instant()+PROBE_MS,site.cutoff);
+  const env = {...cleanEnv(paths),PI_OFFLINE:'1',DENO_NO_UPDATE_CHECK:'1',
+               PARLEY_PI:ticket(site,!io,until)};
+  try { env.OPENAI_API_KEY = apiKey('OPENAI_API_KEY'); }
+  catch (e) { if (io || classify(e) !== 'Unavailable') throw e; }
+  // The child already runs under cleanEnv(paths) and Seatbelt readProfile.
+  // Scope Deno filesystem reads to the checked paths; keep --allow-env and
+  // --allow-sys because Pi SDK reads unset provider env names and OS info.
+  const allowRead = [paths.self.path,site.root,paths.sdk.path].join(',');
+  const flags = isDeno ? ['run','--no-config','--no-lock','--no-prompt','--no-remote',
+    '--cached-only','--node-modules-dir=manual','--allow-read='+allowRead,
+    '--allow-env','--allow-sys',
+    ...(io ? ['--allow-net=api.openai.com:443'] : [])] : ['--experimental-wasm-jspi'];
+  const args = [...flags,paths.self.path,'--live',String(site.cap),site.root,paths.sdk.path,'--pi-child'];
+  // A granted turn delivers its terminal first and may then close the
+  // session within the cleanup grace. The exit status confirms cleanup.
+  const watchdog = io ? Math.min(site.cutoff ?? Infinity,until+d.grace) : until;
+  const p = childProcess(paths,d,runtime,args,env,watchdog,!io);
+  const frames = readFrames(p.child.stdout);
+  let terminal;
+  try {
+    if (io) {
+      const hardStop = () => { p.detachStdout(); p.forceKill(); };
+      io.onClose(async () => {
+        // Drain stdout cleanly to EOF instead of calling frames.return()
+        // early (which emits ABORT_ERR on an open pipe in Node and Deno).
+        const tail = await frames.next();
+        replyCheck(tail.done);
+        const status = await p.exit;
+        p.check(terminal?.tag === 0);
+        permitted(status === 0);
+      },hardStop);
+      // A cancelled or failed turn stops at once. Only success waits.
+      io.onCancel(hardStop);
+      io.start();
+    }
+    p.child.stdin.end(io ? encode.encode(io.prompt) : undefined);
+    for (;;) {
+      const {value:frame,done} = await frames.next();
+      if (done) break;
+      if (!io && frame.type === 'P' && typeof frame.preflight === 'string' &&
+          PREFLIGHT_CODES.includes(frame.preflight)) fail(frame.preflight);
+      replyCheck(!terminal);
+      const point = processPoint(d,frame);
+      if (point.type === 'E') {
+        replyCheck(!!io);
+        io.notice(point);
+      } else {
+        terminal = point;
+        if (io) break;
+      }
+    }
+    if (io && terminal) {
+      if (terminal.tag === 1) p.fatalCheck();
+      else p.check(true);
+    } else {
+      const status = await p.exit;
+      if (terminal?.tag === 1) p.fatalCheck();
+      else p.check(true);
+      if (status !== 0 && terminal?.tag !== 1) fail(io ? 'ProcessExit' : 'Denied');
+    }
+    replyCheck(terminal);
+    if (terminal.tag === 1) fail(faultName(terminal.fault,terminal.reason));
+    if (io) io.reply(terminal.bytes,terminal.counts);
+  } catch (e) {
+    p.detachStdout();
+    p.forceKill();
+    throw e;
+  } finally { if (!io) { p.detachStdout(); p.forceKill(); } }
+}
+
+async function piChild(image,argv) {
+  let watch, limitTimer, isProbe = false, pendingOut = Promise.resolve();
+  const emit = point => (pendingOut = pendingOut.then(() => frameWriteAsync(point)));
+  const exitNow = () => {
+    clearInterval(watch);
+    clearTimeout(limitTimer);
+    try { process.stdin.destroy(); } catch {}
+    process.exit(1);
+  };
+  process.once('SIGTERM',exitNow);
+  try {
+    try { isProbe = JSON.parse(process.env.PARLEY_PI).probe === true; } catch {}
+    const {paths,d,probe,cap,until,parent} = childSite(image,process.env.PARLEY_PI,2);
+    isProbe = probe;
+    permitted(process.env.PI_OFFLINE === '1');
+    // Exit if the launcher dies. Its own cleanup can no longer run.
+    watch = setInterval(() => { if (process.ppid !== parent) exitNow(); },25);
+    watch.unref?.();
+    const hardLimit = until + Math.max(d.grace,500);
+    limitTimer = setTimeout(exitNow,Math.max(0,Math.floor(hardLimit-instant())));
+    limitTimer.unref?.();
+    permitted(!d.mode && argv.length === 5 && argv[1] === String(cap) &&
+              argv[2] === paths.root.path && argv[3] === paths.sdk.path);
+    const request = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async () => fail('Denied');
+    const site = {...await installedProvider(2,paths.sdk.path),paths,root:paths.root.path,request,
+      home:paths.home.path,sandbox:0,retries:0,extraPrompts:0,cutoff:until};
+    checkSite(d,site);
+    const data = await inputBytes(process.stdin,probe ? 0 : MAX_TEXT);
+    if (probe) {
+      const ac = new AbortController();
+      const probeTimer = setTimeout(() => ac.abort(new Refusal('TimedOut')),
+        Math.max(0,Math.floor(until-instant())));
+      const cleanup = [];
+      try {
+        await openPiSession({d,signal:ac.signal,
+          alive() { if (ac.signal.aborted || instant() >= until) fail('TimedOut'); },
+          onClose:fn => cleanup.push(fn)},site);
+        if (ac.signal.aborted || instant() >= until) fail('TimedOut');
+        apiKey('OPENAI_API_KEY');
+      } finally {
+        clearTimeout(probeTimer);
+        for (const fn of cleanup.reverse()) await drain(fn);
+      }
+      await emit(encodePoint({type:'R',tag:0,bytes:new Uint8Array(),counts:noCounts()}));
+    } else {
+      apiKey('OPENAI_API_KEY');
+      const t = providerTurn(d,text(data,'MalformedReply'),site,v => { void emit(encodePoint(v)); });
+      // The terminal is fixed before cleanup, so deliver it first.
+      await emit(encodePoint(await t.done));
+      const confirmed = await t.closed;
+      await pendingOut;
+      // An SDK handle must not hold the process open after cleanup.
+      process.exit(confirmed ? 0 : 1);
+    }
+  } catch (e) {
+    const code = classify(e);
+    if (isProbe && ['UnsupportedHost','UnsupportedDeadline','UnaccountedWork','Expired'].includes(code))
+      await emit({type:'P',preflight:code}).catch(() => {});
+    else await emit(providerFault(code)).catch(() => {});
+  } finally {
+    clearInterval(watch);
+    clearTimeout(limitTimer);
+    process.off('SIGTERM',exitNow);
+    await pendingOut.catch(() => {});
+  }
+  return 0;
+}
+
+/* FIFO publication gives terminal records a single order across all
+   branches. The queue owns its bytes, including those for terminals.
+   Neither a cancelled lease nor a late close can target a reused slot. */
+class ProviderQueue {
+  constructor(job,cap) {
+    this.job = job;
+    this.cap = cap;
+    this.sites = new Map();
+    this.mail = new Array(job.m.events + job.m.p);
+    this.payload = room(job.m.replyBytes);
+    this.head = this.tail = this.offset = 0;
+    this.running = new Map();
+    this.retiring = new Set();
+    this.uncertainRead = this.uncertainWrite = false;
+  }
+
+  publish(lease,point) {
+    const slot = this.job.owner(lease);
+    if (!this.job.active || !slot) return;
+    if (this.tail >= this.mail.length) fail('BadRecord');
+    if (point.bytes) {
+      // For each lease the consumed preview is a prefix of the reserved
+      // notice area. A snapshot can only move that prefix left. FIFO
+      // consumption never overwrites a later, unread notice.
+      const event = point.type === 'E';
+      const start = event ? slot.queued : this.offset;
+      const target = event ? slot.preview : this.payload;
+      const end = start + point.bytes.length;
+      record(end <= target.length);
+      const bytes = target.subarray(start,end);
+      bytes.set(point.bytes);
+      if (event) slot.queued = end;
+      else this.offset = end;
+      point = {...point,bytes};
+    }
+    this.mail[this.tail++] = {lease,point,terminal:point.type === 'R',stop:false};
+    this.wake?.();
+  }
+
+  checkStart(d,nextStarted) {
+    const site = this.sites.get(d);
+    if (!site || nextStarted > this.cap) fail('UnaccountedWork');
+    for (const other of this.running.values()) {
+      if (d.mode || other.mode) fail('Denied');
+    }
+    return site;
+  }
+
+  start(lease,d,prompt) {
+    const site = this.checkStart(d,this.job.started);
+    const entry = {mode:d.mode};
+    this.running.set(lease,entry);
+    const begin = () => {
+      if (this.running.get(lease) !== entry) return;
+      const notify = v => this.publish(lease,v);
+      if (this.uncertainWrite || (d.mode && this.uncertainRead)) {
+        notify(providerFault('Denied'));
+        return;
+      }
+      const task = providerTurn(d,prompt,site,notify);
+      entry.task = task;
+      task.done.then(notify,() => notify(providerFault('Transport'))).catch(() => {
+        this.job.error ??= new Refusal('AdapterFailure');
+        this.wake?.();
+      });
+    };
+    /* A ready write must not overlap even the teardown of its predecessor.
+       A read following a write observes the settled workspace. */
+    const barriers = [];
+    for (const prior of this.retiring) {
+      if (d.mode || prior.mode) barriers.push(prior.task.closed);
+    }
+    if (barriers.length) {
+      Promise.all(barriers).then(begin).catch(() => {
+        try { this.publish(lease,providerFault('Denied')); }
+        catch {
+          this.job.error ??= new Refusal('AdapterFailure');
+          this.wake?.();
+        }
+      });
+    } else begin();
+  }
+
+  async next() {
+    for (;;) {
+      if (this.job.error) throw this.job.error;
+      while (this.head < this.tail) {
+        const item = this.mail[this.head];
+        this.mail[this.head++] = undefined;
+        if (!this.job.owner(item.lease)) continue;
+        return item;
+      }
+      await new Promise(resolve => { this.wake = resolve; });
+      this.wake = null;
+    }
+  }
+
+  retire(lease,stop) {
+    const entry = this.running.get(lease);
+    this.running.delete(lease);
+    if (!entry?.task) return;
+    this.retiring.add(entry);
+    const remove = confirmed => {
+      if (!confirmed) {
+        if (entry.mode) this.uncertainWrite = true;
+        else this.uncertainRead = true;
+      }
+      this.retiring.delete(entry);
+    };
+    entry.task.closed.then(remove,() => remove(false));
+    if (stop) entry.task.cancel();
+  }
+
+  async settle() {
+    await Promise.all(Array.from(this.retiring,entry => entry.task.closed));
+  }
+}
+
+export async function prepareProviders(image,args,cap,resolve,caps = environment()) {
+  requireJspi(globalThis.WebAssembly);
+  valid(images.has(image));
+  const m = image.manifest;
+  if (!integer(cap,64) || !cap || cap < m.p) fail('UnaccountedWork');
+  const inputs = preflight(m,args,caps);
+  const job = new Execution(image,null,inputs);
+  const queue = new ProviderQueue(job,cap);
+  /* Check every reachable site, including later continuations, before
+     telling the supervisor that any prompt can be issued. */
+  for (const [offset,d] of job.table) {
+    Object.freeze(d);
+    const site = await resolve(d,offset);
+    checkSite(d,site);
+    queue.sites.set(d,site);
+  }
+  job.providers = queue;
+  return job;
+}
+
 /* One instance, one execution, one private table. A generation never
    wraps because P bounds the total number of successful starts. The
    adapter never enters the instance. Only wait can suspend Wasm. */
@@ -457,7 +2306,7 @@ class Execution {
     this.out = room(m.output);
     this.frame = room((m.locals + m.stack) * 4);
     const sync = (method, args) => {
-      if (!this.active || this.#offer) return -1;
+      if (!this.active || this.error || this.#offer) return -1;
       this.#offer = {method, args};
       try {
         const code = this[method](...args);
@@ -542,7 +2391,7 @@ class Execution {
   }
 
   start(off, len, ptr) {
-    if (!this.active || !this.#claim('start', off, len, ptr) ||
+    if (!this.active || this.error || !this.#claim('start', off, len, ptr) ||
         len !== DESCRIPTOR || !this.table.has(off)) return -1;
     const m = this.m, mem = this.mem, d = this.table.get(off);
     const end = m.heap + m.arena;
@@ -559,20 +2408,27 @@ class Execution {
     if (index < 0 || this.started >= m.p || d.turn > m.w - this.now ||
         d.count > m.events - this.usedEvents || d.reply > m.replyBytes - this.usedReplies ||
         bytes > m.eventBytes - this.usedBytes) return -1;
-    const turn = this.turns.find(t => !t.used && t.prompt === prompt &&
+    const turn = this.providers ? {id:this.started+1,cleanup:0} :
+      this.turns.find(t => !t.used && t.prompt === prompt &&
       t.agent.provider === d.provider && t.agent.mode === d.mode && t.agent.model === d.model);
     if (!turn) fail('MockWorld');
     const slot = this.slots[index];
     if (slot.generation >= m.p) return -1;
+    if (this.providers) this.providers.checkStart(d,this.started+1);
     const lease = (++slot.generation) * 256 + index + 1;
     turn.used = true;
     Object.assign(slot, {lease, turn, d, start:this.now, at:0, ready:false, failed:false,
-                         used:0, preview:this.provisional.subarray(this.usedBytes, this.usedBytes+bytes)});
+                         used:0, queued:0,
+                         preview:this.provisional.subarray(this.usedBytes, this.usedBytes+bytes)});
     ++this.started;
     ++this.live;
     this.usedEvents += d.count;
     this.usedReplies += d.reply;
     this.usedBytes += bytes;
+    if (this.providers) {
+      this.providers.start(lease,d,prompt);
+      return lease;
+    }
     /* Attach the rejection handler in this turn, before a loser can
        close or its slot be reused. No provider string becomes a Fault. */
     try {
@@ -586,6 +2442,11 @@ class Execution {
 
   async wait() {
     if (!this.active || !this.#claim('wait') || this.chosen || !this.live) return -1;
+    if (this.providers) {
+      this.chosen = await this.providers.next();
+      this.now = Math.ceil(performance.now()-this.epoch);
+      return 2 * this.chosen.lease + Number(this.chosen.terminal);
+    }
     await Promise.resolve();
     let next, at;
     for (const s of this.slots) {
@@ -624,9 +2485,11 @@ class Execution {
   retire(s, stop) {
     const grace = stop ? Math.min(s.d.grace, s.turn.cleanup) : 0;
     const settled = this.now + grace;
+    const lease = s.lease;
     if (this.chosen?.lease === s.lease) this.chosen = null;
     s.lease = 0;
     --this.live;
+    this.providers?.retire(lease,stop);
     if (settled > this.m.w) fail('AdapterFailure');
     this.settled = Math.max(this.settled, settled);
   }
@@ -691,8 +2554,8 @@ class Execution {
     const output = readText(mem, textPtr, end);
     const written = encode.encodeInto(output, this.out);
     record(written.read === output.length);
-    const charged = this.settled + 2 + this.inputCost + 2 * this.started + this.events +
-                    Math.ceil(m.steps / 1000);
+    const charged = this.providers ? Math.ceil(performance.now()-this.epoch) :
+      this.settled + 2 + this.inputCost + 2 * this.started + this.events + Math.ceil(m.steps / 1000);
     record(charged <= m.w && !this.live && this.terminals + this.cancelled === this.started);
     return {status, output, charged, started:this.started, events:this.events,
             terminals:this.terminals, cancelled:this.cancelled, preview:this.preview,
@@ -702,11 +2565,13 @@ class Execution {
   async run() {
     if (this.used) fail('Reentry');
     this.used = this.active = true;
+    if (this.providers) this.epoch = performance.now();
     let first = null;
     try {
       const ptr = await this.enter();
       if (ptr < 0 || this.error) {
-        if (this.error instanceof Refusal && this.error.code === 'MockWorld') throw this.error;
+        if (this.error instanceof Refusal &&
+            ['MockWorld','Denied','UnaccountedWork'].includes(this.error.code)) throw this.error;
         fail('AdapterFailure');
       }
       return this.result(ptr);
@@ -730,6 +2595,10 @@ class Execution {
           }
         }
       }
+      if (this.providers) {
+        try { await this.providers.settle(); }
+        catch { teardown ??= new Refusal('AdapterFailure'); }
+      }
       if (!first && teardown) throw teardown;
     }
   }
@@ -745,32 +2614,9 @@ export function prepare(image, world, args, caps = environment()) {
 }
 
 
-/* Only the parent touches the filesystem and output descriptors.
-   This is a bounded regular input, never a pipe or provider command. */
+/* A mock world is a bounded regular input, never a pipe or command. */
 function worldFile(path) {
-  if (typeof path !== 'string' || !path.length) fail('MockWorld');
-  let fd;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-    const file = fstatSync(fd);
-    worldCheck(file.isFile() && integer(file.size, MAX_SOURCE));
-    const bytes = room(file.size);
-    let n = 0;
-    while (n < bytes.length) {
-      const count = readSync(fd, bytes, n, bytes.length - n, null);
-      worldCheck(count > 0);
-      n += count;
-    }
-    worldCheck(readSync(fd, new Uint8Array(1), 0, 1, null) === 0);
-    return bytes;
-  } catch (err) {
-    if (err instanceof Refusal) throw err;
-    if (err?.code === 'ERR_ACCESS_DENIED' || err?.code === 'EACCES' ||
-        err?.name === 'NotCapable') fail('Denied');
-    fail('MockWorld');
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
+  return readRegularFile(path,MAX_SOURCE,'MockWorld');
 }
 
 function write(fd, bytes) {
@@ -796,11 +2642,20 @@ export function supervise(url, request, ms, announce) {
   const end = performance.now() + ms;
   return new Promise((resolve, reject) => {
     let worker, started = false, closed = false;
+    const children = new Map();
+    const killTracked = () => {
+      for (const [pid,grp] of children) {
+        if (grp) { try { process.kill(-pid,'SIGKILL'); continue; } catch {} }
+        try { process.kill(pid,'SIGKILL'); } catch {}
+      }
+      children.clear();
+    };
     const timer = setTimeout(() => finish('Expired'), ms);
     function finish(code, result) {
       if (closed) return;
       closed = true;
       clearTimeout(timer);
+      killTracked();
       if (worker) {
         try {
           worker.unref?.();
@@ -815,6 +2670,18 @@ export function supervise(url, request, ms, announce) {
       worker.on('error', () => finish('AdapterFailure'));
       worker.on('exit', () => finish('AdapterFailure'));
       worker.on('message', message => {
+        if (message?.child) {
+          if (closed) {
+            if (message.active && message.pid > 0) {
+              if (message.group) { try { process.kill(-message.pid,'SIGKILL'); return; } catch {} }
+              try { process.kill(message.pid,'SIGKILL'); } catch {}
+            }
+            return;
+          }
+          if (message.active && message.pid > 0) children.set(message.pid,!!message.group);
+          else children.delete(message.pid);
+          return;
+        }
         if (closed) return;
         if (performance.now() >= end) return finish('Expired');
         try {
@@ -836,8 +2703,18 @@ export function supervise(url, request, ms, announce) {
 async function executeWorker() {
   try {
     const image = await openWorkflow(wasmBase64, moduleSHA384);
-    const job = prepare(image, workerData.world, workerData.args);
+    const {live,args,world} = workerData;
+    // The worker has its own timeOrigin. Subtract worker boot and
+    // openWorkflow time before anchoring the cutoff on its clock.
+    if (live) {
+      const remaining = Math.floor(live.budget - performance.now());
+      if (remaining <= 0) fail('Expired');
+      live.cutoff = instant() + remaining;
+    }
+    const job = live ? await prepareProviders(image,args,live.cap,
+      (d,offset) => liveSite(live,d,offset)) : prepare(image,world,args);
     const {p, w} = image.manifest;
+    if (live && live.cutoff-instant() < w-20000) fail('UnsupportedDeadline');
     const permission = new Promise(resolve => parentPort.once('message', resolve));
     parentPort.postMessage({ready:true, p, w, hash:moduleSHA384});
     if (await permission !== 'run') fail('AdapterFailure');
@@ -846,21 +2723,42 @@ async function executeWorker() {
   } catch (err) { parentPort.postMessage({error:safeCode(err)}); }
 }
 
+/* Enter a relay only for a ticket naming this module and this parent.
+   Otherwise an ambient variable could turn ordinary arguments into a
+   relay. Deno may refuse the environment read, which is no ticket. */
+function relayTicket(name) {
+  try {
+    const raw = process.env[name];
+    if (typeof raw !== 'string' || raw.length > 16384) return false;
+    const t = JSON.parse(raw);
+    return object(t) && t.hash === moduleSHA384 && t.parent === process.ppid;
+  } catch { return false; }
+}
+
 async function launch() {
   const start = performance.now();
   const image = await openWorkflow(wasmBase64, moduleSHA384);
   const m = image.manifest;
   const argv = isDeno ? Deno.args : process.argv.slice(2);
-  const mocked = argv[0] === '--mock';
-  const args = argv.slice(mocked ? 2 : Number(argv[0] === '--'));
+  if (!isDeno && argv[0] === 'exec' && argv[1] === '--experimental-json' &&
+      relayTicket('PARLEY_CODEX')) return codexChild(image,argv);
+  if (argv[0] === '--live' && argv[4] === '--pi-child' && argv.length === 5 &&
+      relayTicket('PARLEY_PI')) return piChild(image,argv);
+  const {args,live,worldPath} = invocation(argv,m.p);
   preflight(m, args, environment());
-  const world = mocked ? worldFile(argv[1]) : new Uint8Array(0);
+  const world = worldPath === null ? new Uint8Array(0) : worldFile(worldPath);
+  if (live) {
+    checkLiveHost();
+    live.paths = hostRoots(live.workspace,live.installation,fileURLToPath(import.meta.url));
+    live.budget = Math.floor(m.w-250-(performance.now()-start));
+    if (live.budget <= 0) fail('Expired');
+  }
   const output = room(m.output);
   /* Keep a final 100 ms for worker shutdown and the bounded output.
      Host support assumes responsive I/O and supervisor scheduling. */
   const ms = m.w - Math.ceil(performance.now() - start) - 100;
   if (ms <= 0) fail('Expired');
-  const result = await supervise(new URL(import.meta.url), {world, args}, ms, msg => {
+  const result = await supervise(new URL(import.meta.url), {world, args, live}, ms, msg => {
     valid(msg.p === m.p && msg.w === m.w && msg.hash === moduleSHA384);
     write(2, encode.encode('P=' + m.p + ' W=' + m.w + 'ms\n'));
   });
