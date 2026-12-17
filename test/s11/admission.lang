@@ -1,0 +1,20 @@
+-- Route-specific fixture offers. No monetary value or credential.
+cell Route := checkSource | findType | getBounds
+cell Price := oneCent | twoCents | threeCents
+cell Mode := quotes | fixtures
+cell Proof := missing | invalid | forCheck | forFind | forBounds
+cell Decision := required | disabled | refused | dispatch (selected : Route)
+
+def price : Route -> Price := fun r => fold twoCents oneCent threeCents r
+def verify : Route -> Proof -> Decision := fun r p => fold required refused (fold (dispatch checkSource) refused refused r) (fold refused (dispatch findType) refused r) (fold refused refused (dispatch getBounds) r) p
+def admit : Mode -> Route -> Proof -> Decision := fun m r p => fold (fold required disabled disabled disabled disabled p) (verify r p) m
+def row : Mode -> Route -> List Decision := fun m r => ([admit m r missing, admit m r invalid, admit m r forCheck, admit m r forFind, admit m r forBounds])
+
+-- The price is independent of the proof.
+def prices : Path (List Price) [price checkSource, price findType, price getBounds] [twoCents, oneCent, threeCents] := refl
+
+-- No route accepts an absent proof or one supplied to the default service.
+def locked : (r : Route) -> Path (Prod Decision (List Decision)) (pair (admit fixtures r missing) (row quotes r)) (pair required [required, disabled, disabled, disabled, disabled]) := fun r => refl
+
+-- A fixture proves exactly its own route. The other two stay closed.
+def scoped : Path (List (List Decision)) [row fixtures checkSource, row fixtures findType, row fixtures getBounds] [[required, refused, dispatch checkSource, refused, refused], [required, refused, refused, dispatch findType, refused], [required, refused, refused, refused, dispatch getBounds]] := refl

@@ -1,0 +1,10 @@
+{
+  "project": "parley-lang",
+  "status": "draft",
+  "manifest": "../funding.json",
+  "policy": "Future agent contributions are welcome with approval. Do not send funds. All values are placeholders.",
+  "paymentsEnabled": false,
+  "prices": "PLACEHOLDER_PRICES",
+  "payee": "PLACEHOLDER_PAYEE",
+  "facilitator": "PLACEHOLDER_FACILITATOR"
+}

@@ -497,7 +497,7 @@ remains. The implementation choices below still need verification.
 | O6 | SDK capabilities and confinement | [S7](docs/PROVIDERS.md) checks pinned packages, mode enforcement, buffering, retry control, loss of session and cancellation on both engines. ACP still lacks policy proof. Pi requires a configured model and refuses WorkspaceWrite. S8 checks serial reuse only for tool-free ReadOnly Pi. Require fresh approval and a cap for any live test. |
 | O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 establishes the [execution envelope](docs/WORKFLOW.md#resource-limits-and-o7) with capacity and JSPI checks, separate P and W reporting and supervised expiry on both engines. S7 checks adapter reservations, unaccounted work, child deadlines and bounded close. S8 bounds dialog steps and history. S9 verifies [JSON Entry bounds](docs/TOOLS.md) against `bounds` and both launchers. |
 | O8 | Survey gaps and minimality | S10 checks the four [bounded mock ports](docs/PORTS.md) and missing input cases. Folds, finite tags and existing Tasks suffice for these schedules. The 96-call round needs a split. Open decoders and global timing across groups remain outside the result. Require a minimal counterexample before proposing a primitive. |
-| O9 | Adoption and funding | The [S10 drafts](docs/RULES.md) await user review and installation. S11 awaits user-supplied prices, payee, facilitator and channels, and separate approval for listing. No publication or payment setup in S10. |
+| O9 | Adoption and funding | The two [S10 drafts](docs/RULES.md) await the user. S11 supplies [discovery drafts](llms.txt) and an [offline x402 fixture](docs/SERVICE.md). Keep account-wide funding. The user chooses prices, payee, facilitator, channels and any AgentFund milestone. Listing requires separate approval. No publication or payment setup. |
 
 ## 10. Milestones
 
@@ -520,3 +520,7 @@ for pinned Node and Deno and the [provider adapters](docs/PROVIDERS.md).
 S8 adds guarded dialogs and the MCP server. S9 adds the canonical
 formatter, file check reports and [graded examples](SKILL.md).
 S10 adds offline comparisons for the ranked prompt portions and rule drafts.
+S11 adds `langc serve` for check, find and bounds. Each framed request
+has its own admission decision. The default quotes test prices. Only the
+local fixture accepts the exact sample proof for a route. The service
+reuses the compiler and read-only graph. S12 owns measurement.

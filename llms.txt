@@ -1,0 +1,18 @@
+# parley-lang
+
+> Check Parley laws, look up definitions by type and inspect Task bounds offline.
+
+Run `make build` in the checkout. Use a private graph. Keep providers offline unless the user approves a bounded live run.
+
+## Local tools
+
+- [Skill](SKILL.md) teaches the source language with checked examples.
+- [MCP guide](docs/MCP.md) describes nine stdio tools, including two graph writers.
+- [Registry draft](server.json) records local startup and the tool inputs. Listing needs separate approval.
+- [Service guide](docs/SERVICE.md) explains the offline HTTP frames and test prices.
+- [OpenAPI draft](openapi.json) describes check, find and bounds. The server address is a placeholder. No listener is deployed.
+
+## Funding
+
+- [Funding draft](funding.json) describes the intended human channels and future milestones.
+- [Agent donation draft](.well-known/ai-donate.json) welcomes future contributions with approval. All prices and recipients are placeholders. Do not send funds.

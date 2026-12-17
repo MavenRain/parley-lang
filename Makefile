@@ -12,6 +12,8 @@ DB = src/db/db.c src/db/tree.c src/db/graph.c src/db/replay.c src/db/store.c \
 FLOW = src/flow.c src/flow_verify.c src/flow_manifest.c
 MCP_PROTO = src/mcp_proto.c src/front/json.c
 SRC = src/main.c src/bundle.c src/check_json.c src/fmt.c src/mcp.c $(MCP_PROTO) $(FRONT) $(TARGET) $(DB) $(FLOW)
+SRC += src/serve.c src/serve_http.c
+SERVE_TOOL = test/servetool.c src/front/json.c src/front/base.c src/front/text.c
 KERNEL = $(filter-out src/front/front.c src/front/lower.c src/front/entry.c,$(FRONT))
 FRONT_TOOL = test/fronttool.c $(KERNEL)
 PATH_TOOL = test/pathtool.c $(KERNEL)
@@ -120,6 +122,14 @@ build/agenttool: test/agenttool.c build/probe/sqlite3.o $(SQLITE_H)
 	$(CC) $(CLANG_FLAGS) -I$(SQLITE_DIR) test/agenttool.c
 	$(TCC) $(CFLAGS) -I$(SQLITE_DIR) -o $@ build/probe/sqlite3.o test/agenttool.c
 
+build/servetool: $(SERVE_TOOL) test/s11/vectors.h $(HEADERS) build/probe/sqlite3.o $(SQLITE_H)
+	$(CC) $(CLANG_FLAGS) $(DB_INCLUDES) $(SERVE_TOOL)
+	$(TCC) $(CFLAGS) $(DB_INCLUDES) -o $@ $(SERVE_TOOL) $(DB_LIBS)
+
+.PHONY: check-service
+check-service: build/langc build/servetool
+	build/servetool
+
 FMT_TOOL = test/fmttool.c src/fmt.c src/front/base.c src/front/lexer.c src/front/parser.c \
            src/front/text.c src/front/json.c src/front/front.c build/domain.c
 build/fmttool: $(FMT_TOOL) $(HEADERS)
@@ -212,7 +222,7 @@ build/toktool: probe/tokens.c
 token-count: build/toktool
 	build/toktool "$(RANKS)"
 
-check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents check-ports
+check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents check-ports check-service
 	build/mcpbounds
 	build/mcptool
 	build/fronttool

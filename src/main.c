@@ -15,6 +15,7 @@
 #include "front/task.h"
 #include "flow.h"
 #include "mcp.h"
+#include "serve.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -76,6 +77,7 @@ static int usage(FILE *err) {
         "       langc [--db PATH] refs NAME | callers NAME | dependents NAME\n"
         "       langc [--db PATH] export SNAPSHOT | import SNAPSHOT\n"
         "       langc [--db PATH] mcp\n"
+        "       langc [--db PATH] serve [--fixture]\n"
         "       langc why CODE\n", err);
   return 2;
 }
@@ -249,6 +251,9 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag, FILE *re
     case CMD_BOUNDS:
       if (!selected.wall_ms)
         return diag_fail(diag, "TASK_BOUND", opt->entry, "expected a bounded Task or Entry") + 1;
+      if (reply)
+        return fprintf(reply, "{\"prompts\":%u,\"wall_ms\":%u}\n",
+                       selected.prompts, selected.wall_ms) < 0 ? 2 : 0;
       printf("P=%u W=%ums\n", selected.prompts, selected.wall_ms);
       return flush_stdout(diag);
     case CMD_IR:
@@ -356,7 +361,35 @@ const char *compiler_tool(int build, const char *source, size_t len,
   return status ? (diag.set ? diag.code : "IO") : NULL;
 }
 
+const char *serve_source(const char *source, const char *name, FILE *out) {
+  CheckReport report = {0};
+  Options opt = {0};
+  opt.command = name ? CMD_BOUNDS : CMD_CHECK;
+  opt.prog_path = "source.lang";
+  opt.entry = name;
+  opt.report = name ? NULL : &report;
+  Arena arena;
+  Diag diag;
+  diag_init(&diag);
+  arena_init(&arena, ARENA_LIMIT_BYTES);
+  if (opt.report) diag.name_arena = &arena;
+  int status = run_source(&opt, &arena, &diag, source, strlen(source), out);
+  if (status && !diag.set) diag_fail(&diag, "INTERNAL", NULL, "no diagnostic for refusal");
+  const char *error = status ? diag.code : NULL;
+  if (opt.report && !check_json_write(out, &report, !status, &diag)) error = "IO";
+  free(report.entries);
+  arena_release(&arena);
+  return error;
+}
+
 int main(int argc, char **argv) {
+  int verb = argc >= 4 && !strcmp(argv[1], "--db") ? 3 : 1;
+  if (argc > verb && !strcmp(argv[verb], "serve")) {
+    int fixture = argc == verb + 2 && !strcmp(argv[verb + 1], "--fixture");
+    if ((!fixture && argc != verb + 1) || (verb == 3 && !*argv[2])) return usage(stderr);
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 2;
+    return serve_run(verb == 3 ? argv[2] : NULL, fixture, stdin, stdout);
+  }
   if ((argc == 2 && !strcmp(argv[1], "mcp")) ||
       (argc == 4 && !strcmp(argv[1], "--db") && !strcmp(argv[3], "mcp"))) {
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 2;

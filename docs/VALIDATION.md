@@ -3,6 +3,33 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S11 on AArch64 Darwin
+
+Run `make check-service` for the [local HTTP fixtures](SERVICE.md).
+It is part of `make check`. No network listener, payment service or
+user configuration is needed.
+
+- [Three laws](../test/s11/admission.lang) cover route prices, the
+  default refusal and the full matrix of fixture decisions. The
+  [C client](../test/servetool.c) exercises the same cases with
+  independent [wire vectors](../test/s11/vectors.h). It checked 158
+  replies with 45 quotes, 27 successes and 86 other refusals, 35 CLI
+  calls, five drafts and 5486 assertions. Payments and live prompts
+  were both zero.
+- Check reports match the CLI byte for byte, including R1, law and
+  unsplit Task refusals. Bounds match both halves and the executable
+  section pair. Find matches the CLI row order across snapshots.
+  A failed update and a rolled back writer leave identical database
+  bytes. A committed change is visible to the next request.
+- The client tests bad framing, JSON, credentials and altered prices.
+  It sends consecutive and pipelined messages, tests a closed output
+  pipe and checks recovery after a bounded drain. An exact 64 KiB
+  diagnostic fits. One more byte causes a complete refusal.
+- The gate compares the registry draft with MCP initialization and
+  all nine tool schemas. It checks local links, placeholder funding,
+  OpenAPI references, inputs, examples, error codes and quotas. Public
+  schema checks run separately from the gate. No listing was submitted.
+
 ## S10 on AArch64 Darwin
 
 Run `make check-ports` for the [bounded prompt workflows](PORTS.md).

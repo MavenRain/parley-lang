@@ -16,6 +16,10 @@ The runner owns its private session. Only tool-free ReadOnly Pi supports
 live reuse across turns.
 The [project skill](SKILL.md) teaches five workflows with local mocks.
 Use [`fmt` and `check --json`](docs/TOOLS.md) to review changes and bounds.
+For a local client, [`langc serve`](docs/SERVICE.md) accepts HTTP messages
+over stdio. Run `make check-service` to try check, signature lookup and
+bounds with offline x402 fixtures. The address and prices are placeholders.
+There is no payment setup or public endpoint.
 
 Run `make check` from the repository root to build with TinyCC, compare source evaluation, the IR interpreter, scalar Wasm and workflow executables on Node and Deno, and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
 
@@ -155,6 +159,8 @@ stay offline. No SDK, provider account or key is bundled.
 - [PROVIDERS](docs/PROVIDERS.md) describes permissions, session limits and offline evidence.
 - [DIALOG](docs/DIALOG.md) shows a two-turn workflow and scoped observations.
 - [MCP](docs/MCP.md) gives the local tool schemas, transport limits and a request example.
+- [SERVICE](docs/SERVICE.md) gives the wire examples and [OpenAPI draft](openapi.json).
+- [llms.txt](llms.txt) links the [registry draft](server.json) and [funding draft](funding.json).
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
 - [Domain](domain/README.md) describes the checked prelude and sample.
   `docs/host/` records the older upstream `tcc-wasm` kit for comparison.

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MavenRain/parley-lang",
+  "description": "Check Parley programs, query and update a local graph, and build checked launchers over stdio.",
+  "version": "0.8.0",
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "draft": true,
+      "listingApproved": false,
+      "transport": "stdio",
+      "setup": "Run make build in a local checkout. Use a private database. No package or remote is published.",
+      "command": "build/langc",
+      "args": ["--db", "build/private.db", "mcp"],
+      "protocolVersions": ["2025-11-25", "2025-06-18"],
+      "limits": {"lineBytes": 4194304, "argumentBytes": 1048576, "replyBytes": 8388608},
+      "arguments": "Each value is a string. No extra keys. Only add and rename update the graph.",
+      "tools": {
+        "check": {"inputs": ["source"], "required": ["source"]},
+        "add": {"inputs": ["source"], "required": ["source"]},
+        "callers": {"inputs": ["target"], "required": ["target"]},
+        "type": {"inputs": ["target"], "required": ["target"]},
+        "dependents": {"inputs": ["target"], "required": ["target"]},
+        "find": {"inputs": ["signature"], "required": ["signature"]},
+        "rename": {"inputs": ["old", "new"], "required": ["old", "new"]},
+        "why": {"inputs": ["code"], "required": ["code"]},
+        "build": {"inputs": ["source", "entry"], "required": ["source"]}
+      }
+    }
+  }
+}

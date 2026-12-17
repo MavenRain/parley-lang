@@ -1,0 +1,394 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Parley local service draft",
+    "version": "1.0.0",
+    "description": "Offline HTTP/1.1 over stdio. The host, payee and prices are test placeholders. Send a single Content-Length in bytes, CRLF headers and plain application/json. No network listener or real payment support. Each request needs its own proof in --fixture mode. Without that flag every well-formed operation stops at a quote."
+  },
+  "servers": [
+    {"url": "http://parley.invalid", "description": "Placeholder origin for frames passed to build/langc serve. Do not connect."}
+  ],
+  "x-transport": "stdio-http/1.1",
+  "x-limits": {"headerBytes": 8192, "bodyBytes": 1048576, "drainBytes": 2097152, "responseBytes": 65536},
+  "paths": {
+    "/v1/check": {
+      "post": {
+        "operationId": "check",
+        "summary": "Check a complete Parley program and its laws",
+        "parameters": [{"$ref": "#/components/parameters/Proof"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/CheckInput"},
+              "example": {"source": "def amount := 42"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Same report as langc check --json.",
+            "headers": {"PAYMENT-RESPONSE": {"$ref": "#/components/headers/Receipt"}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/CheckResult"},
+                "example": {
+                  "schema": "parley-check-v1", "ok": true,
+                  "counts": {"parsed": 1, "typed": 1, "laws_discharged": 0},
+                  "entries": [], "diagnostics": []
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "402": {
+            "description": "Check costs two test cents in the fixture.",
+            "headers": {"PAYMENT-REQUIRED": {"$ref": "#/components/headers/Required"}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Quote"},
+                "example": {
+                  "x402Version": 2, "error": "PAYMENT_REQUIRED",
+                  "resource": {"url": "http://parley.invalid/v1/check", "mimeType": "application/json"},
+                  "accepts": [{
+                    "scheme": "parley-fixture", "network": "parley:offline",
+                    "amount": "2", "asset": "TEST_CENT", "payTo": "PLACEHOLDER_PAYEE",
+                    "maxTimeoutSeconds": 30, "extra": {"fixture": true, "display": "USD 0.02"}
+                  }]
+                }
+              }
+            }
+          },
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "405": {"$ref": "#/components/responses/Method"},
+          "413": {"$ref": "#/components/responses/BodyLimit"},
+          "415": {"$ref": "#/components/responses/MediaType"},
+          "422": {
+            "description": "Rejected source. The check report includes one diagnostic and no entries.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CheckFailure"}}}
+          },
+          "431": {"$ref": "#/components/responses/HeaderLimit"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/v1/find": {
+      "post": {
+        "operationId": "find",
+        "summary": "Find definitions by signature in the graph chosen with --db",
+        "description": "For this example, add only def seed := 1 to a fresh private graph. Each call reads a new snapshot.",
+        "parameters": [{"$ref": "#/components/parameters/Proof"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/FindInput"},
+              "example": {"signature": "Nat"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rows in CLI order. No matches gives an empty array.",
+            "headers": {"PAYMENT-RESPONSE": {"$ref": "#/components/headers/Receipt"}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/FindResult"},
+                "example": {
+                  "matches": [{
+                    "name": "seed",
+                    "key": "6002a9d48339e8e2792bb65666a38317af175ea4baf3a1f1781d377ecdd5458918fe4f33b9ccf5ccce7ef99f0775c79a"
+                  }]
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "402": {
+            "description": "Find costs one test cent in the fixture.",
+            "headers": {"PAYMENT-REQUIRED": {"$ref": "#/components/headers/Required"}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Quote"},
+                "example": {
+                  "x402Version": 2, "error": "PAYMENT_REQUIRED",
+                  "resource": {"url": "http://parley.invalid/v1/find", "mimeType": "application/json"},
+                  "accepts": [{
+                    "scheme": "parley-fixture", "network": "parley:offline",
+                    "amount": "1", "asset": "TEST_CENT", "payTo": "PLACEHOLDER_PAYEE",
+                    "maxTimeoutSeconds": 30, "extra": {"fixture": true, "display": "USD 0.01"}
+                  }]
+                }
+              }
+            }
+          },
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "405": {"$ref": "#/components/responses/Method"},
+          "413": {"$ref": "#/components/responses/BodyLimit"},
+          "415": {"$ref": "#/components/responses/MediaType"},
+          "422": {"$ref": "#/components/responses/Rejected"},
+          "431": {"$ref": "#/components/responses/HeaderLimit"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/v1/bounds": {
+      "post": {
+        "operationId": "bounds",
+        "summary": "Compute prompt and wall time bounds for a named Task or Entry",
+        "parameters": [{"$ref": "#/components/parameters/Proof"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/BoundsInput"},
+              "example": {"source": "def ready := done 1", "name": "ready"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Static CLI bounds. The program does not run.",
+            "headers": {"PAYMENT-RESPONSE": {"$ref": "#/components/headers/Receipt"}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/BoundsResult"},
+                "example": {"prompts": 0, "wall_ms": 20002}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "402": {
+            "description": "Bounds costs three test cents in the fixture.",
+            "headers": {"PAYMENT-REQUIRED": {"$ref": "#/components/headers/Required"}},
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Quote"},
+                "example": {
+                  "x402Version": 2, "error": "PAYMENT_REQUIRED",
+                  "resource": {"url": "http://parley.invalid/v1/bounds", "mimeType": "application/json"},
+                  "accepts": [{
+                    "scheme": "parley-fixture", "network": "parley:offline",
+                    "amount": "3", "asset": "TEST_CENT", "payTo": "PLACEHOLDER_PAYEE",
+                    "maxTimeoutSeconds": 30, "extra": {"fixture": true, "display": "USD 0.03"}
+                  }]
+                }
+              }
+            }
+          },
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "405": {"$ref": "#/components/responses/Method"},
+          "413": {"$ref": "#/components/responses/BodyLimit"},
+          "415": {"$ref": "#/components/responses/MediaType"},
+          "422": {"$ref": "#/components/responses/Rejected"},
+          "431": {"$ref": "#/components/responses/HeaderLimit"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Proof": {
+        "name": "PAYMENT-SIGNATURE",
+        "in": "header",
+        "required": false,
+        "description": "Omit for a quote. Only --fixture accepts the exact base64 v2 test payload for this route. Use build/servetool with the operation and proof. Never send credentials.",
+        "schema": {"type": "string"}
+      }
+    },
+    "headers": {
+      "Required": {
+        "required": true,
+        "description": "Base64 of the compact JSON quote without its final LF.",
+        "schema": {"type": "string", "contentEncoding": "base64", "contentMediaType": "application/json"}
+      },
+      "Receipt": {
+        "required": true,
+        "description": "Base64 of a fixture receipt. No transfer occurs.",
+        "schema": {"type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+                   "contentSchema": {"$ref": "#/components/schemas/Receipt"}}
+      }
+    },
+    "schemas": {
+      "CheckInput": {
+        "type": "object", "additionalProperties": false, "required": ["source"],
+        "properties": {
+          "source": {"type": "string", "pattern": "^[^\\u0000]*$", "description": "Standalone Parley source with the embedded domain."}
+        }
+      },
+      "FindInput": {
+        "type": "object", "additionalProperties": false, "required": ["signature"],
+        "properties": {
+          "signature": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]*$", "description": "A single Parley type expression for langc find."}
+        }
+      },
+      "BoundsInput": {
+        "type": "object", "additionalProperties": false, "required": ["source", "name"],
+        "properties": {
+          "source": {"type": "string", "pattern": "^[^\\u0000]*$", "description": "Standalone Parley source with the embedded domain."},
+          "name": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]*$", "description": "The definition passed to langc bounds."}
+        }
+      },
+      "Counts": {
+        "type": "object", "additionalProperties": false,
+        "required": ["parsed", "typed", "laws_discharged"],
+        "properties": {
+          "parsed": {"type": "integer", "minimum": 0},
+          "typed": {"type": "integer", "minimum": 0},
+          "laws_discharged": {"type": "integer", "minimum": 0}
+        }
+      },
+      "Entry": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind", "name", "prompts", "wall_ms"],
+        "properties": {
+          "kind": {"const": "entry"},
+          "name": {"type": "string"},
+          "prompts": {"type": "integer", "minimum": 0, "maximum": 64},
+          "wall_ms": {"type": "integer", "minimum": 0}
+        }
+      },
+      "Diagnostic": {
+        "type": "object", "additionalProperties": false,
+        "required": ["code", "def", "line", "col", "message", "hint"],
+        "properties": {
+          "code": {"type": "string"},
+          "def": {"type": "string"},
+          "line": {"type": ["integer", "null"], "minimum": 1},
+          "col": {"type": ["integer", "null"], "minimum": 1},
+          "message": {"type": "string"},
+          "hint": {"type": "string"}
+        }
+      },
+      "CheckResult": {
+        "type": "object", "additionalProperties": false,
+        "required": ["schema", "ok", "counts", "entries", "diagnostics"],
+        "properties": {
+          "schema": {"const": "parley-check-v1"},
+          "ok": {"const": true},
+          "counts": {"$ref": "#/components/schemas/Counts"},
+          "entries": {"type": "array", "items": {"$ref": "#/components/schemas/Entry"}},
+          "diagnostics": {"type": "array", "maxItems": 0}
+        }
+      },
+      "CheckFailure": {
+        "type": "object", "additionalProperties": false,
+        "required": ["schema", "ok", "counts", "entries", "diagnostics"],
+        "properties": {
+          "schema": {"const": "parley-check-v1"},
+          "ok": {"const": false},
+          "counts": {"$ref": "#/components/schemas/Counts"},
+          "entries": {"type": "array", "maxItems": 0},
+          "diagnostics": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/components/schemas/Diagnostic"}}
+        }
+      },
+      "FindResult": {
+        "type": "object", "additionalProperties": false, "required": ["matches"],
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["name", "key"],
+              "properties": {
+                "name": {"type": "string"},
+                "key": {"type": "string", "pattern": "^[0-9a-f]{96}$"}
+              }
+            }
+          }
+        }
+      },
+      "BoundsResult": {
+        "type": "object", "additionalProperties": false, "required": ["prompts", "wall_ms"],
+        "properties": {
+          "prompts": {"type": "integer", "minimum": 0, "maximum": 64},
+          "wall_ms": {"type": "integer", "minimum": 0}
+        }
+      },
+      "Quote": {
+        "type": "object", "additionalProperties": false,
+        "required": ["x402Version", "error", "resource", "accepts"],
+        "properties": {
+          "x402Version": {"const": 2},
+          "error": {"enum": ["PAYMENT_REQUIRED", "FIXTURE_DISABLED", "INVALID_FIXTURE"]},
+          "resource": {
+            "type": "object", "additionalProperties": false, "required": ["url", "mimeType"],
+            "properties": {
+              "url": {"enum": ["http://parley.invalid/v1/check", "http://parley.invalid/v1/find", "http://parley.invalid/v1/bounds"]},
+              "mimeType": {"const": "application/json"}
+            }
+          },
+          "accepts": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["scheme", "network", "amount", "asset", "payTo", "maxTimeoutSeconds", "extra"],
+              "properties": {
+                "scheme": {"const": "parley-fixture"},
+                "network": {"const": "parley:offline"},
+                "amount": {"enum": ["1", "2", "3"]},
+                "asset": {"const": "TEST_CENT"},
+                "payTo": {"const": "PLACEHOLDER_PAYEE"},
+                "maxTimeoutSeconds": {"const": 30},
+                "extra": {
+                  "type": "object", "additionalProperties": false, "required": ["fixture", "display"],
+                  "properties": {
+                    "fixture": {"const": true},
+                    "display": {"enum": ["USD 0.01", "USD 0.02", "USD 0.03"]}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Receipt": {
+        "type": "object", "additionalProperties": false, "required": ["success", "transaction", "network"],
+        "properties": {
+          "success": {"const": true},
+          "transaction": {"enum": ["fixture:check", "fixture:find", "fixture:bounds"]},
+          "network": {"const": "parley:offline"}
+        }
+      },
+      "Error": {
+        "type": "object", "additionalProperties": false, "required": ["error"],
+        "properties": {"error": {"type": "string", "minLength": 1}}
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed framing, incomplete body, invalid JSON or invalid fields. Framing errors close the stream.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "BAD_REQUEST"}}}
+      },
+      "NotFound": {
+        "description": "Unknown request target.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "NOT_FOUND"}}}
+      },
+      "Method": {
+        "description": "Only POST is supported.",
+        "headers": {"Allow": {"required": true, "schema": {"const": "POST"}}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "METHOD"}}}
+      },
+      "BodyLimit": {
+        "description": "Body exceeds 1048576 bytes. Lengths over 2097152 close the stream immediately.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "BODY_LIMIT"}}}
+      },
+      "MediaType": {
+        "description": "Content-Type must be application/json without parameters.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "MEDIA_TYPE"}}}
+      },
+      "Rejected": {
+        "description": "A bounds, signature or graph diagnostic code. Find without an explicit --db gives DB_REQUIRED.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "HeaderLimit": {
+        "description": "No complete header within 8192 bytes. The stream closes.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "HEADER_LIMIT"}}}
+      },
+      "Internal": {
+        "description": "IO for internal failure or RESULT_LIMIT for a reply that cannot fit. No partial result or receipt.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "RESULT_LIMIT"}}}
+      }
+    }
+  }
+}

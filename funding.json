@@ -1,0 +1,16 @@
+{
+  "project": "parley-lang",
+  "status": "draft",
+  "purpose": "Maintain the checked language, graph and offline validation tools.",
+  "policy": "Human sponsorship is the priority. Future agent contributions are welcome with the principal's approval. No channel accepts funds through this draft.",
+  "channels": {
+    "github": "PLACEHOLDER_GITHUB",
+    "open_collective": "PLACEHOLDER_OPEN_COLLECTIVE",
+    "patreon": "PLACEHOLDER_PATREON"
+  },
+  "agentFund": {"milestone": "PLACEHOLDER_MILESTONE", "launched": false},
+  "paymentsEnabled": false,
+  "prices": "PLACEHOLDER_PRICES",
+  "payee": "PLACEHOLDER_PAYEE",
+  "facilitator": "PLACEHOLDER_FACILITATOR"
+}

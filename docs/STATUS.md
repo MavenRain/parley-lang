@@ -1,5 +1,8 @@
 # parley-lang status
 
+S11 adds an [offline service](SERVICE.md) and
+[discovery and funding drafts](../llms.txt). Test prices have no
+monetary value. The registry draft is unpublished.
 S10 checks [four prompt workflows](PORTS.md) offline and proposes
 [two global rules](RULES.md) for the user to review and install.
 S9 adds [canonical formatting and JSON reports](TOOLS.md), a
@@ -57,12 +60,16 @@ See [validation](VALIDATION.md) for results,
   with an independent model and deterministic mock replies. The section
   round requires a split. Its 96 possible attempts exceed 64 per Entry.
   The split preserves per-section results and changes elapsed time.
+- `make check-service` compares HTTP messages on stdio against
+  `check --json`, `find` and `bounds`. The explicit fixture accepts a
+  route-specific proof. The default only quotes or refuses. The graph
+  is read-only, selected at startup and reopened for each lookup.
 
 The default and `--mock` stay offline. The capped launcher supports
 Codex under both profiles and tool-free Pi in ReadOnly on the pinned
 host. ACP lacks a verified policy. Pi cannot enforce WorkspaceWrite.
 Those combinations refuse before sending. The S1 allowance closed
-after one Codex turn. S7 through S10 used zero live prompts. Serial reuse
+after one Codex turn. S7 through S11 used zero live prompts. Serial reuse
 requires tool-free ReadOnly Pi. Other multi-turn sites refuse before
 dispatch. Any live check needs fresh approval and a cap.
 
@@ -81,4 +88,6 @@ dispatch. Any live check needs fresh approval and a cap.
 | E-10 | Closed for the S3 CLI. The gate checks on-disk rollback, isolation and failures with the pinned single-thread SQLite, including workflow and dialog replay. MCP tests use the same checked transactions. Recheck serialization and recovery for any new host. |
 | E-11 | S6 reports supervised expiry, output failures and catchable host errors with distinct exit codes. Loss of the host or forced termination is outside R1. |
 
-S11 owns discovery and funding. S12 owns measurement.
+S12 owns measurement. The user still chooses prices, payee, facilitator,
+channels and any AgentFund milestone. Keep funding account-wide and
+wait for separate listing approval.
