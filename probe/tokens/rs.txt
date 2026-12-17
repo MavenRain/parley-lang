@@ -1,0 +1,60 @@
+const BOT: Agent = Pi("fixture", ReadOnly);
+const CAP: Limits = Limits(Millis(10), Bytes(12), Bytes(4), 4, Millis(3));
+const INPUTS: InputLimits = InputLimits(0, Bytes(0));
+const DRAFT: Prompt = Prompt("Draft");
+const REVIEW: Prompt = Prompt("Review");
+
+fn report(result: Result<Reply, Fault>) -> Exit {
+    match result {
+        Ok(reply) => Exit(reply.text, Success),
+        Err(_) => Exit("failed", HandledFailure),
+    }
+}
+
+fn request() -> Task<Result<Reply, Fault>> {
+    ask(BOT, DRAFT, CAP)
+}
+
+// 1. One prompt
+fn one() -> Entry {
+    entry(INPUTS, |_| async { report(request().await) })
+}
+
+// 2. Bounded retry
+fn retry() -> Entry {
+    entry(INPUTS, |_| async {
+        match request().await {
+            Err(Fault::TimedOut) => report(request().await),
+            other => report(other),
+        }
+    })
+}
+
+// 3. Fan-out
+fn fan_out() -> Entry {
+    entry(INPUTS, |_| async {
+        let (a, b) = both(request(), ask(BOT, REVIEW, CAP)).await;
+        report(a.and(b))
+    })
+}
+
+// 4. Race
+fn race() -> Entry {
+    entry(INPUTS, |_| async {
+        report(first(request(), ask(BOT, REVIEW, CAP)).await)
+    })
+}
+
+// 5. Dialog
+fn chat() -> Entry {
+    entry(INPUTS, |_| async {
+        let follow = |(), r: Reply| Some((Prompt(r.text), ()));
+        match converse(BOT, DRAFT, CAP, 2, dialog(follow, ())).await {
+            Ok(replies) => match replies.last() {
+                Some(reply) => Exit(reply.text, Success),
+                None => Exit("empty", HandledFailure),
+            },
+            Err(_) => Exit("failed", HandledFailure),
+        }
+    })
+}

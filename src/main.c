@@ -2,8 +2,11 @@
    Exit 0: ok. Exit 1: the program is refused. Exit 2: usage or IO. */
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "check_json.h"
+#include "fmt.h"
 #include "front/check.h"
 #include "db/db.h"
 #include "front/front.h"
@@ -18,6 +21,7 @@
 
 typedef enum {
   CMD_CHECK,
+  CMD_FMT,
   CMD_BOUNDS,
   CMD_MOCK,
   CMD_EVAL,
@@ -37,6 +41,8 @@ typedef struct {
   const char *out_path;
   int runtime;
   int bytes;
+  int fmt_check;
+  CheckReport *report;
 } Options;
 
 static const struct {
@@ -44,6 +50,7 @@ static const struct {
   Command command;
 } COMMANDS[] = {
   {"check", CMD_CHECK},
+  {"fmt", CMD_FMT},
   {"bounds", CMD_BOUNDS},
   {"mock", CMD_MOCK},
   {"eval", CMD_EVAL},
@@ -54,7 +61,8 @@ static const struct {
 };
 
 static int usage(FILE *err) {
-  fputs("usage: langc check PROG\n"
+  fputs("usage: langc check [--json] PROG\n"
+        "       langc fmt [--check] PROG\n"
         "       langc bounds PROG NAME\n"
         "       langc mock PROG NAME WORLD [ARGS...]\n"
         "       langc eval PROG NAME [ARGS...]\n"
@@ -99,14 +107,28 @@ static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) 
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
-static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
+static int report_flag(const char *word) {
+  return !strcmp(word, "--json") || !strcmp(word, "--check");
+}
+
+static int parse_options(int argc, char **argv, Options *opt, CheckReport *report, Diag *diag) {
   memset(opt, 0, sizeof *opt);
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
     return diag_fail(diag, "USAGE", NULL, "expected a command and a program path");
   }
   opt->prog_path = argv[2];
+  if (report_flag(argv[2])) {
+    if (argc != 4 || report_flag(argv[3]))
+      return diag_fail(diag, "USAGE", NULL, "expected one program path after %s", argv[2]);
+    if (opt->command == CMD_CHECK && !strcmp(argv[2], "--json")) opt->report = report;
+    else if (opt->command == CMD_FMT && !strcmp(argv[2], "--check")) opt->fmt_check = 1;
+    else return diag_fail(diag, "USAGE", NULL, "%s does not take %s", argv[1], argv[2]);
+    opt->prog_path = argv[3];
+    return 1;
+  }
   switch (opt->command) {
     case CMD_CHECK:
+    case CMD_FMT:
     case CMD_IR:
     case CMD_ABI:
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
@@ -195,6 +217,10 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag, FILE *re
           !flow_compile(machine, d, &b, NULL)) return 1;
       tasks = 1;
       if (task_entry(machine, machine->defs[d].type)) {
+        if (opt->report) {
+          CheckEntry *e = &opt->report->entries[opt->report->entry_count++];
+          *e = (CheckEntry){machine->defs[d].name, b.prompts, b.wall_ms};
+        }
         ++entries;
         if (opt->command == CMD_BUILD && !opt->entry) {
           selected = b;
@@ -233,7 +259,10 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag, FILE *re
       if (fflush(stdout) != 0 || ferror(stdout)) return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
       if (!ok) return diag_fail(diag, "WASM_ABI", NULL, "cannot format ABI signature") + 1;
       return 0;
+    case CMD_FMT:
+      return diag_fail(diag, "INTERNAL", NULL, "fmt reached target admission") + 1;
     case CMD_CHECK:
+      if (opt->report) return 0;
       if (reply) return fputs("ok\n", reply) == EOF ? 2 : 0;
       if (puts("ok") == EOF) return diag_fail(diag, "IO", NULL, "cannot write output") + 2;
       return flush_stdout(diag);
@@ -268,11 +297,47 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag, FILE *re
 
 static int run_source(const Options *opt, Arena *arena, Diag *diag,
                       const char *text, size_t len, FILE *reply) {
+  if (opt->command == CMD_FMT) {
+    FmtBuf out;
+    if (!fmt_source(arena, opt->prog_path, text, len, &out, diag)) return 1;
+    if (opt->fmt_check) {
+      if (out.len == len && (!len || !memcmp(out.data, text, len))) return 0;
+      return diag_fail(diag, "FMT_DIFF", NULL, "%s is not in the canonical form", opt->prog_path) + 1;
+    }
+    if (out.len && fwrite(out.data, 1, out.len, stdout) != out.len)
+      return diag_fail(diag, "IO", NULL, "cannot write canonical text") + 2;
+    return flush_stdout(diag);
+  }
   DeclList decls;
   if (!front_load(arena, opt->prog_path, text, len, &decls, diag)) return 1;
   Machine machine;
-  if (!check_program(arena, &decls, &machine, diag)) return 1;
-  return run_target(opt, &machine, diag, reply);
+  int checked = check_program(arena, &decls, &machine, diag);
+  CheckReport *r = opt->report;
+  if (r) {
+    for (size_t i = 0; i < decls.count; ++i)
+      if (decls.items[i].origin == ORIGIN_PROGRAM) ++r->parsed;
+    r->typed = machine.typed_program;
+    r->laws_discharged = machine.laws_discharged;
+    /* Keep the checking arena and its limit identical in both modes. */
+    if (checked && r->typed) {
+      r->entries = calloc(r->typed, sizeof *r->entries);
+      if (!r->entries) return diag_fail(diag, "OOM", NULL, "no room for the Entry bounds") + 1;
+    }
+  }
+  if (!checked) return 1;
+  int status = run_target(opt, &machine, diag, reply);
+  if (r && status && diag->set && !diag->line) {
+    /* After a complete type check the declaration names are unique. */
+    for (size_t i = 0; i < decls.count; ++i) {
+      const Decl *d = &decls.items[i];
+      if (d->origin == ORIGIN_PROGRAM && !strcmp(d->name, diag_name(diag))) {
+        diag->line = d->line;
+        diag->col = d->col;
+        break;
+      }
+    }
+  }
+  return status;
 }
 
 const char *compiler_tool(int build, const char *source, size_t len,
@@ -302,16 +367,27 @@ int main(int argc, char **argv) {
   Diag diag;
   diag_init(&diag);
   Options opt;
-  if (!parse_options(argc, argv, &opt, &diag)) {
+  CheckReport report = {0};
+  if (!parse_options(argc, argv, &opt, &report, &diag)) {
     diag_print(&diag, stderr);
     return usage(stderr);
   }
+  if ((opt.report || opt.command == CMD_FMT) && signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 2;
   Arena arena;
   arena_init(&arena, ARENA_LIMIT_BYTES);
+  if (opt.report) diag.name_arena = &arena;
   char *text = NULL;
   size_t len = 0;
   int status = read_source(&arena, opt.prog_path, &text, &len, &diag)
                ? run_source(&opt, &arena, &diag, text, len, NULL) : 2;
+  if (opt.report) {
+    if (status && !diag.set) diag_fail(&diag, "INTERNAL", NULL, "no diagnostic for refusal");
+    if (!check_json_write(stdout, &report, !status, &diag)) {
+      diag_fail(&diag, "IO", NULL, "cannot write check report");
+      status = 2;
+    }
+    free(report.entries);
+  }
   arena_release(&arena);
   if (status != 0 && diag.set) diag_print(&diag, stderr);
   return status;

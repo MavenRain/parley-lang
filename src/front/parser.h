@@ -5,6 +5,8 @@
 #include "front/ast.h"
 #include "front/lexer.h"
 
+#define PARSE_MAX_DEPTH 1000
+
 /* Appends the declarations of one source to LIST. Returns 1, or 0 after a
    diagnostic. */
 int parse_source(Arena *arena, const char *source, Origin origin, const TokenList *toks, DeclList *list, Diag *diag);

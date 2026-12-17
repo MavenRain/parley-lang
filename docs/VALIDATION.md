@@ -3,6 +3,37 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S9 on AArch64 Darwin
+
+Run `make check-agents` for the [format and check commands](TOOLS.md).
+It is part of the full gate. The two C drivers ran the following checks
+with TinyCC, Node v23.10.0 and Deno 2.9.8.
+
+- [fmttool](../test/fmttool.c) round-tripped 359 files in `domain`,
+  `examples` and `test`. It matched 13 lexer or parser refusals and
+  checked 87 comment spans. The 426 additional vectors include a 20 by
+  20 context matrix and a fixed point at 1 MiB. It compared parsed
+  declarations before and after formatting, then compared the bytes
+  after a second pass. Total of 7337 assertions.
+- [agenttool](../test/agenttool.c) ran 1917 commands with 276 expected
+  JSON refusals and 25458 assertions. Cases include partial counts, file
+  and output errors, long names, help, proof aliases, binder capture,
+  implicit types, and the five dialog spellings as names and fields.
+  Plain and JSON checks agree on the underlying failure.
+- For 86 pairs of original and formatted admissions, the driver compared
+  all eight format 1 tables in both directions. It counted source proofs
+  by binding and separately accounted for generated cocell proofs. It
+  checked 124 Entry rows against `bounds`, including the 64-prompt case.
+- Eight launcher pairs matched byte for byte. The driver checked 17 mock
+  runs per engine against source evaluation, output bytes, exit and
+  reported bounds. Fourteen runs exercise the five [skill examples](../SKILL.md).
+  The others exercise an S6 race and two S8 dialogs.
+
+The token comparison in [TOKENS.md](TOKENS.md) uses a local rank file
+outside the gate. It measures source text. The matched Python and Rust
+excerpts are syntax checks only. The installed SDK and macOS fixtures
+also run separately. No S9 check sent a live prompt.
+
 ## S8 on AArch64 Darwin
 
 The gate adds the [dialog laws](../test/s8/dialog.lang),

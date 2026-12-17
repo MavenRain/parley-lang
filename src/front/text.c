@@ -4,7 +4,7 @@
 
 /* Return the width of one scalar. Reject non-shortest forms, surrogates
    and scalars above U+10FFFF, without reading past the supplied span. */
-static size_t width(const char *p, size_t n) {
+size_t utf8_width(const char *p, size_t n) {
   const unsigned char *s = (const unsigned char *)p;
   if (!n) return 0;
   unsigned a = s[0];
@@ -22,7 +22,7 @@ static size_t width(const char *p, size_t n) {
 int utf8_valid(const char *p, size_t n) {
   if (!p && n) return 0;
   for (size_t i = 0; i < n;) {
-    size_t k = width(p + i, n - i);
+    size_t k = utf8_width(p + i, n - i);
     if (!k) return 0;
     i += k;
   }
@@ -136,7 +136,7 @@ static StringStatus scan(const char *p, size_t n, char *dst, size_t cap, size_t 
       if (status != STRING_OK) return status;
       src = buf;
     } else {
-      k = width(src, n - i);
+      k = utf8_width(src, n - i);
       if (!k) {
         bad_utf8 = 1;
         ++i;

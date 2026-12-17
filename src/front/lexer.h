@@ -50,6 +50,23 @@ typedef struct {
   size_t count;
 } TokenList;
 
+/* A formatter may request the comment spans and blank lines in token order.
+   Each span borrows the input until formatting is complete. */
+typedef enum { TRIVIA_BLANK, TRIVIA_COMMENT } TriviaKind;
+typedef struct {
+  TriviaKind kind;
+  int line;
+  size_t tok_index;
+  const char *text;
+  size_t len;
+} Trivia;
+typedef struct {
+  Trivia *items;
+  size_t count;
+} TriviaList;
+
+int lex_source_trivia(Arena *arena, const char *source, const char *text, size_t len,
+                      TokenList *out, TriviaList *trivia, Diag *diag);
 /* SOURCE names the input in diagnostics. Returns 1, or 0 after a diagnostic. */
 int lex_source(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag);
 /* Dotted names are private to the checked elaboration of a cocell. */

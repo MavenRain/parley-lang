@@ -1,0 +1,8 @@
+-- These are fields, even when a spelling also denotes a B7 operation.
+cell Local := local (Dialog : Text) (dialog : Prompt) (step : Text)
+  (converse : Text) (watchDialog : Text)
+def data := local "1" (prompt "2") "3" "4" "5"
+def fields : Path (Prod (Prod Text Prompt) (Prod Text (Prod Text Text)))
+  (pair (pair (Dialog data) (dialog data))
+        (pair (step data) (pair (converse data) (watchDialog data))))
+  (pair (pair "1" (prompt "2")) (pair "3" (pair "4" "5"))) := refl

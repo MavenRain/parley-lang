@@ -1,0 +1,4 @@
+def answer := prompt "yes"
+def earlier : Path Prompt answer answer := refl
+  def bad : Path Prompt answer (prompt "no") := refl
+def later := 1

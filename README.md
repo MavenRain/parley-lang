@@ -14,6 +14,9 @@ S8 adds [bounded dialogs](docs/DIALOG.md) and an [offline MCP server](docs/MCP.m
 A dialog can choose its next prompt from the last successful reply.
 The runner owns its private session. Only tool-free ReadOnly Pi supports
 live reuse across turns.
+The [project skill](SKILL.md) teaches five workflows with local mocks.
+Use [`fmt` and `check --json`](docs/TOOLS.md) to review changes and bounds.
+
 Run `make check` from the repository root to build with TinyCC, compare source evaluation, the IR interpreter, scalar Wasm and workflow executables on Node and Deno, and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
 
 ## Build and run one offline executable
@@ -33,6 +36,26 @@ env DENO_NO_UPDATE_CHECK=1 deno run --no-config --no-lock --no-remote --cached-o
 Both engines print `P=3 W=20059ms` to stderr before any simulated prompt, write `Denied` to stdout and return 1 (`HandledFailure`).
 Running without JSPI prints `NoJspi` to stderr and exits 2 before executing any prompt.
 See [the offline executable guide](docs/WORKFLOW.md) for ABI 1, byte scanning, exit codes, resource limits and supervision.
+
+## Check five workflows offline
+
+After `make build`, run these commands from the repository root.
+
+```text
+build/langc fmt --check examples/skill/review.lang
+build/langc check --json examples/skill/review.lang
+build/langc mock examples/skill/review.lang retry test/s9/timeout.world
+```
+
+The format check is silent on success. The JSON report gives 39 parsed
+declarations, 39 typed definitions, four laws and five Entry budgets.
+The first draft times out. The retry returns `exit "Fixed" Success`.
+It reserves up to two prompts and 20040 ms. The [source mock](docs/TASK.md#static-bounds)
+uses virtual time. The [launcher](docs/WORKFLOW.md#resource-limits-and-o7)
+also enforces an elapsed-time cutoff on supported hosts.
+
+Run `build/langc fmt FILE` to print canonical source. Review the output
+in a separate file and check it before replacing the input.
 
 ## Scalar entries and examples
 
@@ -104,19 +127,22 @@ The goal is to reject any program that can cause a runtime error.
 Provider failures use the closed Fault and Reason types. Mock runs
 stay offline. No SDK, provider account or key is bundled.
 
-## When to use parley-lang (DRAFT)
+## When to use parley-lang
 
 | What does the task need? | Use | Example |
 |---|---|---|
-| A script whose main job is to send prompts and combine replies | parley-lang with a supported provider policy | Ask two reviewers and send their replies to a judge. |
-| A script that works with files, processes, text or HTTP | errand-lang | Run tests and write a report from their output. |
-| One prompt in the agent's current session | Neither | Ask the current agent to explain a change. |
+| A repeatable, bounded prompt workflow | parley-lang | Check a typed reply, retry a timeout once, race reviewers or continue a private dialog. |
+| File, process, text or HTTP work | errand-lang | Run tests, collect a bounded input and write a report. |
+| A direct question in the current session | Neither | Ask the current agent to explain a change. |
+| Live access without approval or a supported permission policy | Neither for the live action | Stay offline with a mock schedule. |
 
 ## Files
 
 - [PLAN](docs/PLAN.md) records the requirements, S1 rulings and slices.
 - [CORPUS](docs/CORPUS.md) ranks ports and gives mock schedules.
-- `AGENTS.md` gives the current commands and the planned workflow (draft).
+- [AGENTS](AGENTS.md) gives project commands and testing guidance.
+- [TOOLS](docs/TOOLS.md) documents canonical form, report fields, hints and exit codes.
+- [TOKENS](docs/TOKENS.md) compares matched Parley, Python and Rust source.
 - [SPEC](SPEC.md) gives the contract and its remaining open items.
 - `design/DESIGN.md` holds the original request. It is the only source of
   the core types and operations.

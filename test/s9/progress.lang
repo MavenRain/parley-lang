@@ -1,0 +1,9 @@
+cell Ticket := valid (code : Nat)
+def same := Path Ticket (valid 7) (valid 7)
+def proof : same := refl
+def copied := proof
+def packed : Prod same same := pair proof copied
+def project : (x : Ticket) -> Path (Prod Ticket Nat)
+  (pair x (code x)) (pair x (code x)) := fun x => refl
+def body := entry (inputLimits 0 (bytes 0)) (fun _ => done (exit "ok" Success))
+def other : Entry := body

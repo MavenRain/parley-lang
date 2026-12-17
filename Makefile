@@ -11,7 +11,7 @@ DB = src/db/db.c src/db/tree.c src/db/graph.c src/db/replay.c src/db/store.c \
      src/db/query.c src/db/export.c src/db/driver.c src/db/integrity.c src/db/help.c
 FLOW = src/flow.c src/flow_verify.c src/flow_manifest.c
 MCP_PROTO = src/mcp_proto.c src/front/json.c
-SRC = src/main.c src/bundle.c src/mcp.c $(MCP_PROTO) $(FRONT) $(TARGET) $(DB) $(FLOW)
+SRC = src/main.c src/bundle.c src/check_json.c src/fmt.c src/mcp.c $(MCP_PROTO) $(FRONT) $(TARGET) $(DB) $(FLOW)
 KERNEL = $(filter-out src/front/front.c src/front/lower.c src/front/entry.c,$(FRONT))
 FRONT_TOOL = test/fronttool.c $(KERNEL)
 PATH_TOOL = test/pathtool.c $(KERNEL)
@@ -110,6 +110,21 @@ build/mcptool: test/mcptool.c
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o $@ test/mcptool.c
 
+build/agenttool: test/agenttool.c build/probe/sqlite3.o $(SQLITE_H)
+	$(CC) $(CLANG_FLAGS) -I$(SQLITE_DIR) test/agenttool.c
+	$(TCC) $(CFLAGS) -I$(SQLITE_DIR) -o $@ build/probe/sqlite3.o test/agenttool.c
+
+FMT_TOOL = test/fmttool.c src/fmt.c src/front/base.c src/front/lexer.c src/front/parser.c \
+           src/front/text.c src/front/json.c src/front/front.c build/domain.c
+build/fmttool: $(FMT_TOOL) $(HEADERS)
+	$(CC) $(CLANG_FLAGS) $(FMT_TOOL)
+	$(TCC) $(CFLAGS) -o $@ $(FMT_TOOL)
+
+.PHONY: check-agents
+check-agents: build/langc build/agenttool build/fmttool
+	build/fmttool
+	env DENO_NO_UPDATE_CHECK=1 build/agenttool
+
 build/mcpbounds: test/mcpbounds.c $(MCP_PROTO) src/mcp_proto.h src/front/json.h
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o $@ test/mcpbounds.c $(MCP_PROTO)
@@ -181,7 +196,17 @@ probe-hash: probe/hash-speed.c
 
 probes: probe-jspi probe-sqlite
 
-check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers
+# Optional. The offline compiler gate has no tokenizer dependency.
+PYTHON_CONFIG ?= python3.14-config
+build/toktool: probe/tokens.c
+	mkdir -p build
+	$(CC) -std=c99 -Wall -Wextra -Werror $(shell $(PYTHON_CONFIG) --includes) -o $@ $< $(shell $(PYTHON_CONFIG) --embed --ldflags)
+
+.PHONY: token-count
+token-count: build/toktool
+	build/toktool "$(RANKS)"
+
+check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents
 	build/mcpbounds
 	build/mcptool
 	build/fronttool

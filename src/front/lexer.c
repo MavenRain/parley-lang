@@ -14,6 +14,8 @@ typedef struct {
   Diag *diag;
   const char *source;
   int generated;
+  TriviaList *trivia;
+  int content_line;
 } Lexer;
 
 static const struct {
@@ -99,7 +101,15 @@ static Token *push(Lexer *lx, TokKind kind, size_t start, int line, int col) {
   tok->nat = 0;
   tok->line = line;
   tok->col = col;
+  lx->content_line = lx->line;
   return tok;
+}
+
+/* Each physical line can contribute one comment or one blank. */
+static void note_trivia(Lexer *lx, TriviaKind kind, size_t start, size_t end) {
+  if (!lx->trivia) return;
+  Trivia *item = &lx->trivia->items[lx->trivia->count++];
+  *item = (Trivia){kind, lx->line, lx->count, lx->text + start, end - start};
 }
 
 /* Skips white space and `--` comments to the end of the line. */
@@ -110,10 +120,17 @@ static void skip_trivia(Lexer *lx) {
     int comment = c == '-' && peek(lx, 1) == '-';
     if (!space && !comment) return;
     if (space) {
+      if (c == '\n' && lx->content_line != lx->line)
+        note_trivia(lx, TRIVIA_BLANK, lx->pos, lx->pos);
       advance(lx, 1);
       continue;
     }
+    size_t start = lx->pos;
     while (lx->pos < lx->len && lx->text[lx->pos] != '\n') advance(lx, 1);
+    size_t end = lx->pos;
+    while (end > start && lx->text[end - 1] == '\r') --end;
+    note_trivia(lx, TRIVIA_COMMENT, start, end);
+    lx->content_line = lx->line;
   }
 }
 
@@ -146,10 +163,10 @@ static int lex_nat(Lexer *lx) {
     advance(lx, 1);
   }
   if (overflow) {
-    return diag_fail(lx->diag, "LEX_NAT_RANGE", NULL, "%s:%d:%d: a Nat literal is larger than 2^64 - 1", lx->source, line, col);
+    return diag_fail_at(lx->diag, "LEX_NAT_RANGE", NULL, line, col, "%s:%d:%d: a Nat literal is larger than 2^64 - 1", lx->source, line, col);
   }
   if (is_ident_start(peek(lx, 0))) {
-    return diag_fail(lx->diag, "LEX_CHAR", NULL, "%s:%d:%d: a letter follows a Nat literal", lx->source, lx->line, lx->col);
+    return diag_fail_at(lx->diag, "LEX_CHAR", NULL, lx->line, lx->col, "%s:%d:%d: a letter follows a Nat literal", lx->source, lx->line, lx->col);
   }
   push(lx, TOK_NAT, start, line, col)->nat = value;
   return 1;
@@ -210,22 +227,30 @@ static int lex_symbol(Lexer *lx) {
     default: break;
   }
   if (kind == TOK_EOF) {
-    return diag_fail(lx->diag, "LEX_CHAR", NULL, "%s:%d:%d: unexpected byte 0x%02x", lx->source, line, col, (unsigned)(unsigned char)c);
+    return diag_fail_at(lx->diag, "LEX_CHAR", NULL, line, col, "%s:%d:%d: unexpected byte 0x%02x", lx->source, line, col, (unsigned)(unsigned char)c);
   }
   advance(lx, width);
   push(lx, kind, start, line, col);
   return 1;
 }
 
-static int lex_text(Arena *arena, const char *source, const char *text, size_t len, int generated, TokenList *out, Diag *diag) {
+static int lex_text(Arena *arena, const char *source, const char *text, size_t len, int generated,
+                    TokenList *out, TriviaList *trivia, Diag *diag) {
   /* Each token takes at least one byte, and one EOF token follows. */
   if (len > 4194304u) return diag_fail(diag, "LEX_LIMIT", NULL, "%s: input exceeds 4 MiB", source);
   Token *tokens = arena_alloc(arena, (len + 1) * sizeof(Token));
   if (tokens == NULL) return diag_fail(diag, "OOM", NULL, "%s: no memory for the tokens", source);
+  if (trivia) {
+    size_t lines = 1;
+    for (size_t i = 0; i < len; ++i) lines += text[i] == '\n';
+    trivia->items = arena_alloc(arena, lines * sizeof *trivia->items);
+    trivia->count = 0;
+    if (!trivia->items) return diag_fail(diag, "OOM", NULL, "%s: no memory for comment positions", source);
+  }
   Lexer lx = {
     .text = text, .len = len, .pos = 0, .line = 1, .col = 1,
     .out = tokens, .count = 0, .diag = diag, .source = source,
-    .generated = generated,
+    .generated = generated, .trivia = trivia,
   };
   for (;;) {
     skip_trivia(&lx);
@@ -242,9 +267,14 @@ static int lex_text(Arena *arena, const char *source, const char *text, size_t l
 }
 
 int lex_source(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag) {
-  return lex_text(arena, source, text, len, 0, out, diag);
+  return lex_text(arena, source, text, len, 0, out, NULL, diag);
+}
+
+int lex_source_trivia(Arena *arena, const char *source, const char *text, size_t len,
+                      TokenList *out, TriviaList *trivia, Diag *diag) {
+  return lex_text(arena, source, text, len, 0, out, trivia, diag);
 }
 
 int lex_internal(Arena *arena, const char *source, const char *text, size_t len, TokenList *out, Diag *diag) {
-  return lex_text(arena, source, text, len, 1, out, diag);
+  return lex_text(arena, source, text, len, 1, out, NULL, diag);
 }

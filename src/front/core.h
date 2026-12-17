@@ -393,6 +393,9 @@ typedef struct Machine {
   unsigned in_def;
   unsigned speculative;
   uint32_t checked_program;
+  /* Completed source defs only. Admission attempts have a separate count. */
+  uint32_t typed_program;
+  uint32_t laws_discharged;
   unsigned depth;
   int specializing; /* Set only while lowering a checked executable. */
   uint64_t fuel;

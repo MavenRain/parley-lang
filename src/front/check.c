@@ -591,7 +591,7 @@ static int value_has_type_ctor(Checker *c, const Value *t, uint32_t level, unsig
 /* A family indexed by data (for example P : Nat -> Type 0) is a
    legitimate motive. An unconstrained type constructor would bypass
    formation by accepting any function on universes. */
-static uint32_t constructor_arity(Checker *c, const Value *type) {
+static uint32_t constructor_arity(Checker *c, const Value *type, int *law) {
   const Value *t = type;
   uint32_t n = 0;
   int takes_type = 0;
@@ -604,6 +604,9 @@ static uint32_t constructor_arity(Checker *c, const Value *type) {
     t = closure_apply(c->m, t, val_var(c->m, c->level + n));
     ++n;
   }
+  /* The same outer result as storage's is_law, already open under
+     its binders. Path and PathP both elaborate to VAL_PATHP. */
+  if (law) *law = t && t->kind == VAL_PATHP;
   return takes_type && t && t->kind == VAL_UNIV ? n : 0;
 }
 
@@ -614,7 +617,7 @@ static int push_value(Checker *c, const char *name, const Value *type, const Val
   if (val_is(type, OP_INTERVAL) && value != NULL && value->kind != VAL_IVAL)
     return FAIL(c, "INTERVAL_TYPE", "an interval binder must hold an interval value");
   if (owner->origin == ORIGIN_PROGRAM && !c->allow_cocell_self &&
-      (constructor_arity(c, type) || value_has_type_ctor(c, type, c->level, 0u)))
+      (constructor_arity(c, type, NULL) || value_has_type_ctor(c, type, c->level, 0u)))
     return FAIL(c, "REFUSE_CELL", "a type constructor parameter needs a checked cell or cocell signature");
   if (c->m->diag->set) return 0;
   s = arena_alloc(c->m->arena, sizeof *s);
@@ -5123,7 +5126,7 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
    carrier or a checked signature at its unchanged parameters is safe.
    A generated cocell expands to the function on its private positions. */
 static int constructor_alias(Checker *c, const Value *tv, const Core *body) {
-  uint32_t n = constructor_arity(c, tv);
+  uint32_t n = constructor_arity(c, tv, NULL);
   const Value *v;
   if (!n) return !c->m->diag->set;
   v = here(c, body);
@@ -5169,6 +5172,7 @@ static const Term *plain_refl(const Term *body) {
 }
 
 static int check_def(Checker *c, const Decl *d) {
+  int law = 0;
   uint64_t level = 0;
   const Core *t = NULL;
   const Value *tv = NULL;
@@ -5201,7 +5205,7 @@ static int check_def(Checker *c, const Decl *d) {
   int reflexivity = c->outer_refl != NULL && tail && tail == c->refl_result;
   if (reflexivity || (tail && tail == c->outer_path)) c->m->reading = USE_ENDPOINT;
   if (d->origin == ORIGIN_PROGRAM && tv && body) {
-    uint32_t arity = constructor_arity(c, tv);
+    uint32_t arity = constructor_arity(c, tv, &law);
     if (c->m->diag->set) return 0;
     if (arity) {
       if (!constructor_alias(c, tv, body)) return 0;
@@ -5227,6 +5231,10 @@ static int check_def(Checker *c, const Decl *d) {
   }
   if (!check_def_body(c, d, tv, t, body)) return 0;
   c->m->defs[c->m->def_count - 1].reflexivity = reflexivity;
+  if (d->origin == ORIGIN_PROGRAM) {
+    ++c->m->typed_program;
+    c->m->laws_discharged += (uint32_t)law;
+  }
   return 1;
 }
 
@@ -5680,8 +5688,14 @@ int check_at(Machine *m, const DeclList *decls, size_t i) {
 int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag) {
   if (!check_start(arena, decls, m, diag, 0, 0, 0)) return 0;
   for (size_t i = 0; i < decls->count; i++) {
-    if (!check_at(m, decls, i))
+    if (!check_at(m, decls, i)) {
+      const Decl *d = &decls->items[i];
+      if (diag->set && !diag->line && d->origin == ORIGIN_PROGRAM) {
+        diag->line = d->line;
+        diag->col = d->col;
+      }
       return 0;
+    }
     /* The other sorts of a block are checked with its first sort. */
     i += decls->items[i].kind == DECL_FAMILY && decls->items[i].block_count > 1u ? decls->items[i].block_count - 1u : 0u;
   }

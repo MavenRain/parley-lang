@@ -66,13 +66,19 @@ void diag_init(Diag *diag) {
   memset(diag, 0, sizeof *diag);
 }
 
+const char *diag_name(const Diag *diag) {
+  return diag->long_def ? diag->long_def : diag->def;
+}
+
 static int diag_fail_v(Diag *diag, const char *code, const char *def, int line, int col, const char *fmt, va_list args) {
   if (diag->set) return 0;
   diag->set = 1;
   diag->code = code;
   diag->line = line > 0 ? line : 0;
   diag->col = col > 0 ? col : 0;
-  snprintf(diag->def, sizeof diag->def, "%s", def == NULL ? "-" : def);
+  int n = snprintf(diag->def, sizeof diag->def, "%s", def == NULL ? "-" : def);
+  diag->long_def = diag->name_arena && n >= (int)sizeof diag->def
+                 ? arena_strndup(diag->name_arena, def, (size_t)n) : NULL;
   vsnprintf(diag->msg, sizeof diag->msg, fmt, args);
   return 0;
 }

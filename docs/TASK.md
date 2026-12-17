@@ -244,6 +244,6 @@ cross-checked against this source oracle on pinned Node and Deno.
 [S7](PROVIDERS.md) adds adapters, mode checks, split UTF-8 input and
 provider accounting. [S8](DIALOG.md) adds guarded dialogs, session
 lifetime and the [offline MCP server](MCP.md).
-S9 owns formatting and `check --json`. Physical provider deadlines and
+[S9](TOOLS.md) adds formatting and `check --json`. Physical provider deadlines and
 billing guarantees remain outside the offline model. A prompt bound
 alone cannot bound tokens or charges.

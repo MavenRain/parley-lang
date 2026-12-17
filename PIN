@@ -21,12 +21,18 @@ Set OPENSSL to the local prefix if needed. No download runs during the build.
 Port source for S2 and later, errand-lang 6e2f63ef95ab55cdcb1518089db327af6e8160a0.
 Source tree 921783a06b5ea5deeef700260e11a97076ee885f. See docs/KERNEL.md.
 S8 ports src/mcp.c, src/mcp.h and src/mcp_proto.c and .h from that revision.
-The src/front/json.c and .h reader is unchanged. See docs/MCP.md.
+S8 review refined escape and surrogate prefixes in src/front/json.c.
+The reader interface is unchanged. See docs/MCP.md.
+S9 ports src/fmt.c and .h and src/check_json.c and .h from the same revision.
+Parley uses its own grammar, law counts and Entry budgets. See docs/TOOLS.md.
+Optional token comparison uses CPython 3.14.7 and tiktoken 0.13.0
+with local cl100k_base ranks. See docs/TOKENS.md for hashes and commands.
 S3 links the pinned SQLite object with the probe flags above.
 Storage format 1 uses all 48 bytes of SHA-384. See docs/STORAGE.md.
 Optional local timings use make probe-hash and make probe-db.
 Run make check at the repository root. See docs/VALIDATION.md for
-the offline probes, scalar target, storage, data, Task, workflow, provider, dialog and MCP checks.
+the offline probes, scalar target, storage, data, Task, workflow, provider,
+dialog, MCP, formatter and JSON report checks.
 
 S7 optional provider installation on AArch64 Darwin (2026-12-16)
 Antigravity ACP @agentclientprotocol/sdk 2.15.0, agy 1.5.14 (policy unverified)

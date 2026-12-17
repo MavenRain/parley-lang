@@ -1,5 +1,7 @@
 # parley-lang status
 
+S9 adds [canonical formatting and JSON reports](TOOLS.md), a
+[checked skill](../SKILL.md) and a [token comparison](TOKENS.md).
 S8 adds [guarded dialogs](DIALOG.md) and an [MCP server](MCP.md).
 Workflows use [provider adapters](PROVIDERS.md) in
 [one executable with embedded Wasm and JSPI](WORKFLOW.md)
@@ -42,6 +44,11 @@ See [validation](VALIDATION.md) for results,
   also retain one summary per terminal. Sessions are private and close
   on every exit. The offline `langc mcp` loop exposes nine checked
   compiler and storage tools.
+- `fmt --check` checks the spelling without writing a file.
+  `check --json` reports progress and the first repair hint on a refusal.
+  It lists P and W for every admitted Entry on success. The offline
+  gate compares source, storage, bounds, executable bytes and mock runs
+  before and after formatting.
 - The [S1 probes](../probe/CAPABILITY.md) still test JSPI locally and
   SQLite on a disposable database. The CLI uses the same SQLite build.
   The [survey](CORPUS.md) records possible S10 ports.
@@ -50,7 +57,7 @@ The default and `--mock` stay offline. The capped launcher supports
 Codex under both profiles and tool-free Pi in ReadOnly on the pinned
 host. ACP lacks a verified policy. Pi cannot enforce WorkspaceWrite.
 Those combinations refuse before sending. The S1 allowance closed
-after one Codex turn. S7 and S8 used zero live prompts. Serial reuse
+after one Codex turn. S7 through S9 used zero live prompts. Serial reuse
 requires tool-free ReadOnly Pi. Other multi-turn sites refuse before
 dispatch. Any live check needs fresh approval and a cap.
 
@@ -61,7 +68,7 @@ dispatch. Any live check needs fresh approval and a cap.
 | E-1, E-2 | S2 checks the scalar fragment. S6 verifies workflow register bounds, fixed memory, unsigned guards, byte-level scanner controls and WABT disassembly with no forbidden opcodes. Recheck each later extension. |
 | E-3 | S6 checks `NoJspi` with each JSPI API absent, `WebAssembly.promising` and `WebAssembly.Suspending` boundaries, promise rejection draining, throw catching, offer validation and recursive reentry on Node and Deno. S7 adds real adapters. |
 | E-4 | S4, S5 and S6 cover all eight Fault arms and five Reason values in source evaluation, mock turns and Wasm delivery records. S7 checks real provider fault mapping. |
-| E-5 | S5 and S6 check finite budgets, mock deadlines, bounded Wasm counters, preflight, parent expiry and unaccounted work. S7 adds a live cap, child cutoffs and retry controls. S8 adds fuel and bounded serial steps. S9 owns `check --json`. |
+| E-5 | S5 and S6 check finite budgets, mock deadlines, bounded Wasm counters, preflight, parent expiry and unaccounted work. S7 adds a live cap, child cutoffs and retry controls. S8 adds fuel and bounded serial steps. S9 compares `check --json` with `bounds` and both launchers. |
 | E-6 | S5 through S7 test scoped cancellation, bounded loser cleanup, late records, stale slot generations and drained rejections. S7 also refuses interference after a failed close. S8 adds dialog sessions. |
 | E-7 | S5 and S6 check reservations, input and output caps, fixed memory up to 32 MiB, stack, locals and work limits. S7 tests bounded wire and delivery buffers and `Over` without partial payloads. S8 charges retained session payloads and observer work. |
 | E-8 | S6 enforces private turn slot ownership and finite generations. S8 checks stream and session ownership, generations and closing for dialogs. |
@@ -69,6 +76,5 @@ dispatch. Any live check needs fresh approval and a cap.
 | E-10 | Closed for the S3 CLI. The gate checks on-disk rollback, isolation and failures with the pinned single-thread SQLite, including workflow and dialog replay. MCP tests use the same checked transactions. Recheck serialization and recovery for any new host. |
 | E-11 | S6 reports supervised expiry, output failures and catchable host errors with distinct exit codes. Loss of the host or forced termination is outside R1. |
 
-S9 owns formatting, `check --json`, guidance and the token comparison.
 S10 owns the mock ports and rule drafts. S11 and S12 cover discovery,
 funding and measurement.

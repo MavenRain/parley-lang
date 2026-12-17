@@ -1,0 +1,53 @@
+bot = Pi("fixture", ReadOnly)
+cap = Limits(Millis(10), Bytes(12), Bytes(4), 4, Millis(3))
+inputs = InputLimits(0, Bytes(0))
+draft = Prompt("Draft")
+review = Prompt("Review")
+
+def report(result: Result[Reply, Fault]) -> Exit:
+    match result:
+        case Ok(reply):
+            return Exit(reply.text, Success)
+        case Err(_):
+            return Exit("failed", HandledFailure)
+
+def request():
+    return ask(bot, draft, cap)
+
+# 1. One prompt
+@entry(inputs)
+async def one(args: list[str]) -> Exit:
+    return report(await request())
+
+# 2. Bounded retry
+@entry(inputs)
+async def retry(args: list[str]) -> Exit:
+    result = await request()
+    if result == Err(Fault.TimedOut):
+        result = await request()
+    return report(result)
+
+# 3. Fan-out
+@entry(inputs)
+async def fan_out(args: list[str]) -> Exit:
+    a, b = await both(request(), ask(bot, review, cap))
+    return report(a if isinstance(a, Err) else b)
+
+# 4. Race
+@entry(inputs)
+async def race(args: list[str]) -> Exit:
+    return report(await first(request(), ask(bot, review, cap)))
+
+# 5. Dialog
+@entry(inputs)
+async def chat(args: list[str]) -> Exit:
+    def follow(state, reply):
+        return Prompt(reply.text), state
+    result = await converse(bot, draft, cap, 2, Dialog(follow, None))
+    match result:
+        case Ok([*_, last]):
+            return Exit(last.text, Success)
+        case Ok([]):
+            return Exit("empty", HandledFailure)
+        case Err(_):
+            return Exit("failed", HandledFailure)

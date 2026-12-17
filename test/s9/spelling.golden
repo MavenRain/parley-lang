@@ -1,0 +1,11 @@
+-- Adjacent lambdas retain the outer binding.
+def keep : Text -> Nat -> Text := fun step dialog => step
+def sample := keep "水🚲\u0000/\b\f\r\n\t\"\\--" 12
+def literal : Path (Prod Text Bytes) (pair sample (length sample)) (pair "水🚲\u0000/\b\f\r\n\t\"\\--" (bytes 18)) := refl
+
+def arrow : Sigma (n : Nat) (Path Nat n 1) := pack 1 refl
+def parameter : (step : Text) -> (dialog : Nat) -> PathP (fun (i : I) => Text) (keep step dialog) step := fun step dialog => refl
+-- Keep list and system distinct.
+def many : Text -> List Text := fun x => ([x, sample])
+def fill : (x : Text) -> Path Text (hcomp Text i0 (fun i => []) x) x := fun x => refl
+-- At end.

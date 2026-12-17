@@ -29,9 +29,13 @@ typedef struct {
   char msg[512];
   int line; /* 1-based source line, or 0 when unset */
   int col;  /* 1-based source column, or 0 when unset */
+  /* File reports can keep a full name alongside the legacy stderr prefix. */
+  Arena *name_arena;
+  const char *long_def;
 } Diag;
 
 void diag_init(Diag *diag);
+const char *diag_name(const Diag *diag);
 /* Records the failure and returns 0, so a caller can write
    `return diag_fail(...)`. DEF is NULL when no definition applies. */
 int diag_fail(Diag *diag, const char *code, const char *def, const char *fmt, ...);

@@ -1,4 +1,4 @@
-/* Storage diagnostics and the source refusals reachable through add.
+/* Storage, source and formatter diagnostics.
    Use one table for the immediate fix and the on-demand explanation. */
 #include "db/internal.h"
 
@@ -43,8 +43,16 @@ static const DbHelp messages[] = {
    "Check that the source path names a readable file."},
   {"IO_SIZE", "The source exceeds the compiler input limit.",
    "Keep the input within 1 MiB."},
+  {"FMT_DIFF", "The input differs from its canonical spelling.",
+   "Run langc fmt FILE into a separate file and review the changes."},
+  {"FMT_SIZE", "The canonical spelling exceeds the compiler input limit.",
+   "Shorten comments or names until the formatted file fits in 1 MiB."},
+  {"FMT_DEPTH", "The canonical spelling exceeds the parser depth limit.",
+   "Reduce nesting by giving a closed subterm its own definition."},
   {"LEX_CHAR", "The scanner encountered an unsupported character.",
    "Use source identifiers, literals and operators at the indicated location."},
+  {"LEX_LIMIT", "The internal lexer input exceeds 4 MiB after expansion.",
+   "Shorten the cocell and field names or reduce the number of fields."},
   {"LEX_NAT_RANGE", "A natural literal exceeds the unsigned word range.",
    "Use a decimal integer from 0 through 18446744073709551615."},
   {"LEX_TEXT", "A text literal is missing its closing quote or has invalid syntax.",

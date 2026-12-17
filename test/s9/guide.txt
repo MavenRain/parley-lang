@@ -1,0 +1,15 @@
+# Entry prompts ms world exit text
+one 1 20021 review 0 Verify
+retry 2 20040 timeout 0 Fixed
+retry 2 20040 denied 1 failed
+retry 2 20040 review 0 Verify
+retry 2 20040 twice 1 failed
+fanOut 2 20040 review 0 Checked
+fanOut 2 20040 denied 1 failed
+fanOut 2 20040 second 1 failed
+race 2 20040 review 0 Checked
+race 2 20040 second 1 failed
+race 2 20040 tie 0 Verify
+chat 2 20040 review 0 Final
+chat 2 20040 denied 1 failed
+chat 2 20040 lost 1 failed

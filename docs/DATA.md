@@ -191,4 +191,5 @@ The [O5 checks](../SPEC.md) span several stages.
 
 O7 bounds the offline mock envelope in [WORKFLOW](WORKFLOW.md#resource-limits-and-o7)
 and checks expiry supervision on Node and Deno. S7 extends the host
-checks to provider turns. S9 owns matching `check --json` output.
+checks to provider turns. [S9](TOOLS.md) reports the same Entry bounds
+in `check --json` and checks them against both launchers.

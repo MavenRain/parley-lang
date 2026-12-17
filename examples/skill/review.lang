@@ -1,0 +1,55 @@
+-- One checked cap and one output policy for all five entries.
+def bot := Pi "fixture" ReadOnly
+def cap := limits (millis 10) (bytes 12) (bytes 4) 4 (millis 3)
+def inputs := inputLimits 0 (bytes 0)
+def draft := prompt "Draft"
+def review := prompt "Review"
+def R := Result Reply Fault
+def accepted : Reply -> Exit := fun r => exit (text r) Success
+def failure := exit "failed" HandledFailure
+def onFault : Fault -> Exit := fun _ => failure
+def report : R -> Exit := fun r => fold accepted onFault r
+def request := ask bot draft cap
+
+-- 1. Return the first reply text or a handled failure.
+def one := entry inputs (fun _ => map report request)
+
+-- 2. Retry a timeout once. All other faults stop here.
+-- Fault order is Refused, TimedOut, Over, Limited, Denied, Unavailable, Cancelled, Broken.
+def stop := done failure
+def retryFault : Fault -> Task Exit := fun f => fold stop (map report request) stop stop stop stop stop (fun _ => stop) f
+def after : R -> Task Exit := fun r => fold (fun v => done (accepted v)) retryFault r
+def retry := entry inputs (fun _ => then request after)
+
+-- 3. Require both results and report the review.
+def checkWork := ask bot review cap
+def joined : Prod R R -> Exit := fun p => fold (fun _ => report (second p)) onFault (first p)
+def fanOut := entry inputs (fun _ => map joined (both request checkWork))
+
+-- 4. Return the first terminal, including a fault.
+def race := entry inputs (fun _ => map report (first request checkWork))
+
+-- 5. Feed the first answer back on the same private session.
+def follow : Unit -> Reply -> Option (Prod Prompt Unit) := fun s r => some (pair (prompt (text r)) s)
+def session := dialog follow unit
+def takeLast : Reply -> Option Reply -> Option Reply := fun x y => option (some x) (fun _ => y) y
+def empty : Option Reply := none
+def final : List Reply -> Exit := fun xs => option (exit "empty" HandledFailure) accepted (fold takeLast empty xs)
+def showChat : Result (List Reply) Fault -> Exit := fun r => fold final onFault r
+def chat := entry inputs (fun _ => map showChat (converse bot draft cap 2 session))
+
+-- Checked schedule data for test/s9. No credentials or live settings.
+def verify := prompt "Verify"
+def ok : Text -> R := fun s => Ok Reply Fault (reply s (counts none none none none none))
+def okDraft := ok "Verify"
+def okReview := ok "Checked"
+def okFinal := ok "Final"
+def fixed := ok "Fixed"
+def denied := Err Reply Fault Denied
+def lost := Err Reply Fault (Broken LostSession)
+
+-- Check the two observations that drive the next turn.
+def turn : (r : Reply) -> Path (Prod Exit (Option (Prod Prompt Dialog))) (pair (report (Ok Reply Fault r)) (step session r)) (pair (exit (text r) Success) (some (pair (prompt (text r)) session))) := fun r => refl
+def stopped : Path (Task Exit) (after denied) (done (exit "failed" HandledFailure)) := refl
+def again : Path (Task Exit) (after (Err Reply Fault TimedOut)) (map report request) := refl
+def noRetry : (why : Reason) -> Path (List (Task Exit)) [retryFault Refused, retryFault Over, retryFault Limited, retryFault Denied, retryFault Unavailable, retryFault Cancelled, retryFault (Broken why)] [stop, stop, stop, stop, stop, stop, stop] := fun why => refl

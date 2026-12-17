@@ -1,0 +1,3 @@
+def twice := 1
+def law : Path Nat twice 1 := refl
+  def twice := 2

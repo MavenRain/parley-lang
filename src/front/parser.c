@@ -17,8 +17,6 @@
 
 #include "front/parser.h"
 
-#define PARSE_MAX_DEPTH 1000
-
 typedef struct {
   const Token *toks;
   size_t count;

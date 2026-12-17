@@ -92,10 +92,6 @@ static inline Counts counts(const Machine *m) {
 }
 
 int db_error(Store *s, const char *code, const char *context);
-typedef struct {
-  const char *code, *detail, *hint;
-} DbHelp;
-const DbHelp *db_help(const char *code);
 int sql_error(Store *s, int rc, const char *op);
 int sql_exec(Store *s, const char *sql, const char *op);
 sqlite3_stmt *sql_prepare(Store *s, const char *sql);

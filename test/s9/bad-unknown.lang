@@ -1,0 +1,3 @@
+def firstValue := 1
+def nextValue := missing
+def lastValue := 2
