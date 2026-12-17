@@ -1,0 +1,33 @@
+parley-measure-v1 fixture 2026-12-15T00:00Z 2026-12-17T00:00Z
+line 5 outside
+line 6 request+attempt
+line 7 duplicate 6
+line 8 attempt 6
+line 9 human
+line 10 unknown
+line 11 test
+line 12 example
+line 13 request+attempt
+line 14 outside
+line 15 quote
+line 16 receipt
+line 17 pending
+line 18 failed
+line 19 settlement
+line 20 duplicate 19
+line 21 reversed
+line 22 test
+line 23 example
+line 24 project
+line 25 duplicate 24
+line 26 repeat-use 24
+line 27 installed
+line 28 interest
+line 29 project
+line 30 test
+line 31 example
+rows 27
+attempts complete seen=3 total=3
+requests complete seen=2 total=2
+settlements complete seen=1 total=1
+projects complete seen=2 total=2

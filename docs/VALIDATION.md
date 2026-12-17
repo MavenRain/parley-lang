@@ -3,6 +3,30 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S12 on AArch64 Darwin
+
+Run `make check-measure` for [the evidence review](MEASUREMENT.md) and
+two synthetic fixtures. The full gate includes this target.
+
+- [Five laws](../test/s12/counts.lang) cover source admission, coverage,
+  duplicate and conflicting records, traffic and project use, and payment
+  states. The compiler reports 19 parsed, 11 typed and no Entry rows.
+- [The C driver](../test/measuretool.c) ran the [counter](../probe/measure.c)
+  67 times with 54 expected refusals and 1169 assertions. It compares both
+  runs of each report against fixed bytes, checks three row orders and
+  distinguishes zero, partial and missing evidence. It tests time boundaries,
+  duplicate IDs, changed records, malformed and truncated inputs, failed
+  streams and the separate limits of 64 rows and 3072 bytes.
+- The syntax walk covered 369 files, 13 parse or lex refusals, 121 comment
+  spans, 426 vectors and 7525 assertions. The new directory and seven
+  files add 16 path checks and two directory checks. Reading and
+  round-tripping the new source adds eight checks and its five comments
+  add five more.
+
+The [review input](../probe/s11.measure) has no observations of external
+use, settlements or adoption. All external totals stay unknown. No test
+made a payment or sent a live prompt.
+
 ## S11 on AArch64 Darwin
 
 Run `make check-service` for the [local HTTP fixtures](SERVICE.md).

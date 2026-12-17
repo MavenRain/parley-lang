@@ -1,0 +1,32 @@
+parley-measure-v1 fixture 2026-12-15T00:00Z 2026-12-17T00:00Z
+traffic complete
+payments complete
+adoption complete
+2026-12-14T23:59Z sample traffic 9 1 agent
+2026-12-15T00:00Z sample traffic 1 1 agent
+2026-12-15T00:00Z sample traffic 1 1 agent
+2026-12-15T00:01Z sample traffic 2 1 agent
+2026-12-15T00:01Z sample traffic 3 2 human
+2026-12-15T00:02Z sample traffic 4 3 unknown
+2026-12-15T00:02Z test traffic 5 2 agent
+2026-12-15T00:02Z example traffic 6 2 agent
+2026-12-16T23:59Z sample traffic 7 4 agent
+2026-12-17T00:00Z sample traffic 8 5 agent
+2026-12-15T00:03Z sample payments 1 quote
+2026-12-15T00:04Z sample payments 2 receipt
+2026-12-15T00:05Z sample payments 3 pending
+2026-12-15T00:06Z sample payments 4 failed
+2026-12-15T00:07Z sample payments 5 settled
+2026-12-15T00:07Z sample payments 5 settled
+2026-12-15T00:08Z sample payments 6 reversed
+2026-12-15T00:08Z test payments 7 settled
+2026-12-15T00:08Z example payments 8 settled
+2026-12-15T00:09Z sample adoption 1 1 used
+2026-12-15T00:09Z sample adoption 1 1 used
+2026-12-15T00:10Z sample adoption 2 1 used
+2026-12-15T00:11Z sample adoption 3 2 installed
+2026-12-15T00:12Z sample adoption 4 2 interest
+2026-12-15T00:13Z sample adoption 5 2 used
+2026-12-15T00:14Z test adoption 6 3 used
+2026-12-15T00:15Z example adoption 7 4 used
+end 27

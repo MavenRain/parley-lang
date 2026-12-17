@@ -1,0 +1,10 @@
+parley-measure-v1 fixture 2026-12-15T00:00Z 2026-12-17T00:00Z
+line 5 request+attempt
+line 6 attempt 5
+line 7 receipt
+line 8 test
+rows 4
+attempts partial seen=2 total=unknown
+requests partial seen=1 total=unknown
+settlements complete seen=0 total=0
+projects missing seen=unknown total=unknown

@@ -1,0 +1,31 @@
+cell Window := reviewWindow | fixtureWindow
+cell Origin := evidence | sample | testCall | exampleCall
+cell Admission := consider | ignore | refuse
+cell Coverage := missing | partial | complete
+cell History := unseen | identical | conflicting
+cell Subject := initial | repeated
+cell Observation := agentCall | humanCall | unknownCall | settled | pending | failedPayment | reversedPayment | quoteOnly | fixtureReceipt | used | installed | interest
+cell Credit := requestAndAttempt | attemptOnly | payment | project | repeatUse | excluded | duplicate | invalidRecord
+
+def admit : Window -> Origin -> Admission := fun w src => fold (fold consider refuse w) (fold refuse consider w) ignore ignore src
+def totalFor : (A : Type 0) -> Coverage -> A -> Option A := fun A c n => fold none none (some n) c
+def classify : Subject -> Observation -> Credit := fun s o => fold (fold requestAndAttempt attemptOnly s) excluded excluded payment excluded excluded excluded excluded excluded (fold project repeatUse s) excluded excluded o
+def credit : History -> Subject -> Observation -> Credit := fun h s o => fold (classify s o) duplicate invalidRecord h
+
+def admissions : Window -> List Admission := fun w => ([admit w evidence, admit w sample, admit w testCall, admit w exampleCall])
+def activityFor : Subject -> List Credit := fun s => ([credit unseen s agentCall, credit unseen s humanCall, credit unseen s unknownCall, credit unseen s used, credit unseen s installed, credit unseen s interest])
+
+-- Review and simulation never share a source of countable rows.
+def origins : Path (Prod (List Admission) (List Admission)) (pair (admissions reviewWindow) (admissions fixtureWindow)) (pair [consider, refuse, ignore, ignore] [refuse, consider, ignore, ignore]) := refl
+
+-- Even a counted zero needs complete coverage to be a total.
+def coverage : (A : Type 0) -> (n : A) -> Path (List (Option A)) [totalFor A missing n, totalFor A partial n, totalFor A complete n] [none, none, some n] := fun A n => refl
+
+-- Look up a record before crediting its request, settlement or project.
+def copies : (s : Subject) -> (o : Observation) -> Path (Prod Credit Credit) (pair (credit identical s o) (credit conflicting s o)) (pair duplicate invalidRecord) := fun s o => refl
+
+-- A retry adds an attempt. Another use of the same project adds no project.
+def activity : Path (Prod (List Credit) (List Credit)) (pair (activityFor initial) (activityFor repeated)) (pair [requestAndAttempt, excluded, excluded, project, excluded, excluded] [attemptOnly, excluded, excluded, repeatUse, excluded, excluded]) := refl
+
+-- Each payment record has a single final state. Only a settlement counts.
+def settlements : (s : Subject) -> Path (List Credit) [credit unseen s settled, credit unseen s pending, credit unseen s failedPayment, credit unseen s reversedPayment, credit unseen s quoteOnly, credit unseen s fixtureReceipt] [payment, excluded, excluded, excluded, excluded, excluded] := fun s => refl

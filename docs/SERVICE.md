@@ -145,4 +145,5 @@ describes the HTTP messages. Clients need a stdio adapter.
 metadata. The user chooses channels, payee, facilitator, actual prices
 and any AgentFund milestone. Keep the proposed account-wide funding
 file in the handoff. No project override, campaign, live payment,
-publication or deployment is part of S11. S12 owns measurement.
+publication or deployment is part of S11. The [S12 review](MEASUREMENT.md)
+keeps test calls and receipts out of actual counts.

@@ -130,6 +130,21 @@ build/servetool: $(SERVE_TOOL) test/s11/vectors.h $(HEADERS) build/probe/sqlite3
 check-service: build/langc build/servetool
 	build/servetool
 
+build/measure: probe/measure.c Makefile
+	mkdir -p build
+	$(CC) $(CLANG_FLAGS) $<
+	$(TCC) $(CFLAGS) -o $@ $<
+
+build/measuretool: test/measuretool.c Makefile
+	mkdir -p build
+	$(CC) $(CLANG_FLAGS) $<
+	$(TCC) $(CFLAGS) -o $@ $<
+
+.PHONY: check-measure
+check-measure: build/langc build/measure build/measuretool
+	build/langc fmt --check test/s12/counts.lang
+	build/measuretool
+
 FMT_TOOL = test/fmttool.c src/fmt.c src/front/base.c src/front/lexer.c src/front/parser.c \
            src/front/text.c src/front/json.c src/front/front.c build/domain.c
 build/fmttool: $(FMT_TOOL) $(HEADERS)
@@ -222,7 +237,7 @@ build/toktool: probe/tokens.c
 token-count: build/toktool
 	build/toktool "$(RANKS)"
 
-check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents check-ports check-service
+check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents check-ports check-service check-measure
 	build/mcpbounds
 	build/mcptool
 	build/fronttool

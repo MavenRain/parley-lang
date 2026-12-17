@@ -21,6 +21,10 @@ over stdio. Run `make check-service` to try check, signature lookup and
 bounds with offline x402 fixtures. The address and prices are placeholders.
 There is no payment setup or public endpoint.
 
+Run `make check-measure` to reproduce the [S12 review and synthetic
+counts](docs/MEASUREMENT.md). S11 collected no analytics. External
+agent traffic, settled payments and adoption remain unknown.
+
 Run `make check` from the repository root to build with TinyCC, compare source evaluation, the IR interpreter, scalar Wasm and workflow executables on Node and Deno, and run the offline JSPI and SQLite probes. See [PIN](PIN) for tools.
 
 ## Build and run one offline executable
@@ -160,6 +164,7 @@ stay offline. No SDK, provider account or key is bundled.
 - [DIALOG](docs/DIALOG.md) shows a two-turn workflow and scoped observations.
 - [MCP](docs/MCP.md) gives the local tool schemas, transport limits and a request example.
 - [SERVICE](docs/SERVICE.md) gives the wire examples and [OpenAPI draft](openapi.json).
+- [MEASUREMENT](docs/MEASUREMENT.md) defines the observation window, sources and counting rules.
 - [llms.txt](llms.txt) links the [registry draft](server.json) and [funding draft](funding.json).
 - `docs/STATUS.md` and `docs/VALIDATION.md` track status and gate results.
 - [Domain](domain/README.md) describes the checked prelude and sample.

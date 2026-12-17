@@ -20,6 +20,7 @@ S8 adds [dialogs](docs/DIALOG.md) and [local MCP tools](docs/MCP.md).
 S9 adds the [formatter and JSON checker](docs/TOOLS.md).
 S10 adds the [mock ports](docs/PORTS.md) and two [rule drafts](docs/RULES.md).
 S11 adds the [offline service](docs/SERVICE.md) and [discovery drafts](llms.txt).
+S12 adds [offline measurement](docs/MEASUREMENT.md) from a bounded extract.
 Use `--mock FILE` for offline checks. Any live test requires separate
 approval and a prompt cap. Keep `design/DESIGN.md` byte for byte. Use
 plain hyphens in other files. See `docs/PLAN.md` for the S1 rulings and `SPEC.md` for
@@ -72,12 +73,13 @@ the examples run with this kit. See `PIN` for the tool versions.
 | `make check-ports` | Check the four bounded mock workflows and their controls. |
 | `make check-service` | Compare local HTTP replies with the compiler and graph, and verify all five drafts. |
 | `build/langc serve` | Quote test prices over stdio. Only `--fixture` accepts a test proof. Use an explicit private `--db PATH` before `serve` for find. |
+| `make check-measure` | Check five laws and reproduce the S11 evidence review and two synthetic reports. |
+| `build/measure < probe/s11.measure` | All external totals are unknown. Keep tests and examples outside actual counts. |
 | `make check` | Run the complete offline gate before handoff. |
 
 See [TOKENS](docs/TOKENS.md) for the optional local source comparison.
 The [funding draft](funding.json) has placeholder values. Keep funding
 account-wide. Do not submit the [registry draft](server.json) without
-separate user approval. The [plan](docs/PLAN.md#9-slices) reserves
-measurement for S12.
+separate user approval. The [plan](docs/PLAN.md#9-slices) lists all slices.
 
 Support [MavenRain on GitHub Sponsors](https://github.com/sponsors/MavenRain).

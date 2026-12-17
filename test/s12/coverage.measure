@@ -1,0 +1,9 @@
+parley-measure-v1 fixture 2026-12-15T00:00Z 2026-12-17T00:00Z
+traffic partial
+payments complete
+adoption missing
+2026-12-15T03:30Z sample traffic 10 5 agent
+2026-12-15T03:31Z sample traffic 11 5 agent
+2026-12-15T03:32Z sample payments 10 receipt
+2026-12-15T03:33Z test adoption 10 5 used
+end 4

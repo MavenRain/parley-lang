@@ -1,5 +1,8 @@
 # parley-lang status
 
+S12 adds an [offline counter](MEASUREMENT.md) for agent requests and
+attempts, settled payments and active projects. All three external
+measures lack source data for the S11 review period.
 S11 adds an [offline service](SERVICE.md) and
 [discovery and funding drafts](../llms.txt). Test prices have no
 monetary value. The registry draft is unpublished.
@@ -64,12 +67,15 @@ See [validation](VALIDATION.md) for results,
   `check --json`, `find` and `bounds`. The explicit fixture accepts a
   route-specific proof. The default only quotes or refuses. The graph
   is read-only, selected at startup and reopened for each lookup.
+- `make check-measure` checks the counting laws and reproduces the
+  review and fixture reports. The standalone counter reads a bounded
+  extract from stdin. It collects no data from Parley or its clients.
 
 The default and `--mock` stay offline. The capped launcher supports
 Codex under both profiles and tool-free Pi in ReadOnly on the pinned
 host. ACP lacks a verified policy. Pi cannot enforce WorkspaceWrite.
 Those combinations refuse before sending. The S1 allowance closed
-after one Codex turn. S7 through S11 used zero live prompts. Serial reuse
+after one Codex turn. S7 through S12 used zero live prompts. Serial reuse
 requires tool-free ReadOnly Pi. Other multi-turn sites refuse before
 dispatch. Any live check needs fresh approval and a cap.
 
@@ -88,6 +94,6 @@ dispatch. Any live check needs fresh approval and a cap.
 | E-10 | Closed for the S3 CLI. The gate checks on-disk rollback, isolation and failures with the pinned single-thread SQLite, including workflow and dialog replay. MCP tests use the same checked transactions. Recheck serialization and recovery for any new host. |
 | E-11 | S6 reports supervised expiry, output failures and catchable host errors with distinct exit codes. Loss of the host or forced termination is outside R1. |
 
-S12 owns measurement. The user still chooses prices, payee, facilitator,
+The user still chooses prices, payee, facilitator,
 channels and any AgentFund milestone. Keep funding account-wide and
 wait for separate listing approval.
