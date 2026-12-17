@@ -1,0 +1,11 @@
+# Discovery at 1. Audit B before A. Rule at 6, verify at 8.
+turn 1 clerk discover 1
+at 1 1 joined
+turn 2 primary auditA 1
+at 2 4 good
+turn 3 primary auditB 1
+at 3 2 revise
+turn 4 clerk ruleAB 1
+at 4 1 awardA
+turn 5 clerk verifyB 1
+at 5 2 upheld

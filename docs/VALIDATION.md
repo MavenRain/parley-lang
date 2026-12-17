@@ -3,6 +3,44 @@
 Run `make check` from the repository root using [PIN](../PIN).
 The gate is offline. It uses no prompts, registry or user database.
 
+## S10 on AArch64 Darwin
+
+Run `make check-ports` for the [bounded prompt workflows](PORTS.md).
+The target is part of `make check` and uses no original workflow files.
+
+- The ports discharge 25 laws, the separate controls six and the
+  comparison fixture three. [The CLI driver](../test/agenttool.c)
+  ran 84 commands, six stored graph comparisons, 12 Entry budget
+  comparisons and 1189 assertions. Each of three expected JSON
+  refusals left no launcher and preserved all eight tables in a
+  prepopulated database. They cover an open decoder, two open operands
+  in a costly fold and the 96-call unsplit Entry.
+- [The JSPI driver](../test/s10/workflow.mjs) checked 83 cases, four
+  full section rounds and eight independent controls. Each of Node
+  v23.10.0 and Deno 2.9.8 ran 12 scanned images, 142 source comparisons,
+  134 observed executions, 139 launcher processes and 3112 checks.
+  The normal round used 34 attempts. The maximum reached 96 across
+  eight launches. No test sent a live prompt.
+- [The byte reader tests](../test/flowscan.c) keep the S6 and S8
+  controls. They also reject every single-byte mutation and every
+  truncation of `reader` (1698 of each), `empty` (1697), `tags` (17290),
+  `reverseTags` (17297) and `allEmpty` (17042).
+
+A separate comparison against S9 commit `dbbf142e` matched both streams
+and status for plain and JSON admission on all 372 prior sources and
+a missing path. The 99 distinct Entries produced byte-identical launchers
+for both the original and formatted inputs. All 396 cross-scans passed.
+The S9 CLI driver checks 124 budget rows because it excludes the 12
+Entries in `test/s7/providers.lang` and revisits five in `test/s5/entry.lang`
+and 32 in `test/s8/turns.lang`.
+
+The syntax walk now covers 367 passing files, 13 refusals, 112 comment
+spans, 426 vectors and 7472 assertions. The eight new Parley sources
+add 64 read and round-trip checks and 25 comment comparisons. The 19
+files and two directories under the two new source folders add 46
+directory walk checks. The original S9 totals below refer to the S9
+tree. The separate offline token comparison was byte-identical.
+
 ## S9 on AArch64 Darwin
 
 Run `make check-agents` for the [format and check commands](TOOLS.md).

@@ -1,0 +1,4 @@
+-- A complete decoder with a runtime payload cannot lower to ABI 1.
+cell Token := keep | drop
+def inspect : Text -> Exit := fun s => fold (fun t => fold (exit "keep" Success) (exit "drop" Success) t) (fun _ => exit "bad" HandledFailure) (decode Token s)
+def openCodec := entry (inputLimits 1 (bytes 8)) (fun xs => done (inspect (fold (fun s _ => s) "" xs)))

@@ -1,0 +1,98 @@
+-- Two members, a single possible contested key and at most one loser.
+cell Key := shared | separate
+cell Member := alpha | beta
+cell Disposition := ready | needsWork | superseded
+cell Audit := report (member : Member) (cluster : Key) (opinion : Disposition)
+cell Group := alone | contest (preferred rival : Member)
+cell Judgment := uphold | correct (replacement : Disposition)
+def primary := Pi "audit" ReadOnly
+def reserve := Pi "second" ReadOnly
+def clerk := Pi "clerk" ReadOnly
+def discover := prompt "discover"
+def auditA := prompt "audit-A"
+def auditB := prompt "audit-B"
+def ruleAB := prompt "rule-A-ready-B-needs-work"
+def ruleBA := prompt "rule-A-needs-work-B-ready"
+def verifyA := prompt "verify-A-superseded"
+def verifyB := prompt "verify-B-superseded"
+def R := Result Reply Fault
+def ok : Text -> R := fun s => Ok Reply Fault (reply s (counts none none none none none))
+def joined := ok "AB"
+def apart := ok "A+B"
+def good := ok "ready"
+def revise := ok "needs-work"
+def awardA := ok "A"
+def awardB := ok "B"
+def upheld := ok "upheld"
+def corrected := ok "correct-ready"
+def blank := ok ""
+def junk := ok "?"
+def denied := Err Reply Fault Denied
+def thrown := Err Reply Fault (Broken Transport)
+def aReport := report alpha shared ready
+def bReport := report beta shared needsWork
+def otherReport := report beta separate needsWork
+
+def cap := limits (millis 10) (bytes 32) (bytes 0) 0 (millis 1)
+def same : Text -> Text -> Flag := fun x y => fold flagNo flagYes flagNo (compare x y)
+def broken : Reason -> Text := fun r => fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" r
+def why : Fault -> Text := fun f => fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" broken f
+def failure : Text -> Exit := fun s => exit s HandledFailure
+def fail : Fault -> Exit := fun f => failure (why f)
+
+-- Index by member. Compare cluster keys only after both reports are present.
+def Slots := Prod (Option Audit) (Option Audit)
+def vacant : Slots := pair none none
+def index : Audit -> Slots -> Slots := fun a s => fold (pair (some a) (second s)) (pair (first s) (some a)) (member a)
+def together : Key -> Key -> Flag := fun x y => fold (fold flagYes flagNo y) (fold flagNo flagYes y) x
+def compareKeys : Audit -> Audit -> Group := fun x y => flagIf (together (cluster x) (cluster y)) (contest (member x) (member y)) alone
+def grouped : Slots -> Group := fun s => option alone (fun x => option alone (compareKeys x) (second s)) (first s)
+def group : List Audit -> Group := fun xs => grouped (fold index vacant xs)
+def parseAudit : Key -> Member -> Text -> Option Audit := fun k m s => flagIf (same s "ready") (some (report m k ready)) (flagIf (same s "needs-work") (some (report m k needsWork)) none)
+def readAudit : Key -> Member -> R -> Option Audit := fun k m r => fold (fun v => parseAudit k m (text v)) (fun _ => none) r
+
+-- Only a null or thrown primary review has a second tier.
+def retryable : Fault -> Flag := fun f => fold flagNo flagNo flagNo flagNo flagNo flagNo flagNo (fun e => fold flagYes flagNo flagNo flagNo flagNo e) f
+def fallback : Prompt -> R -> Task R := fun p r => flagIf (fold (fun v => same (text v) "") retryable r) (ask reserve p cap) (done r)
+def review : Prompt -> Task R := fun p => then (ask primary p cap) (fallback p)
+def ruleAA := prompt "rule-A-ready-B-ready"
+def ruleBB := prompt "rule-A-needs-work-B-needs-work"
+def askAbout : Disposition -> Disposition -> Prompt := fun x y => fold (fold ruleAA ruleAB ruleAB y) (fold ruleBA ruleBB ruleBB y) ruleBB x
+def Route := Result Prompt Exit
+def quiet := Err Prompt Exit (exit "unopposed" Success)
+def plan : Audit -> Audit -> Route := fun x y => fold quiet (fun _ _ => Ok Prompt Exit (askAbout (opinion x) (opinion y))) (group [x, y])
+def Checked := Result (Option Audit) Exit
+def sample : Key -> Member -> R -> Checked := fun k m r => fold (fun v => flagIf (same (text v) "") (Ok (Option Audit) Exit none) (option (Err (Option Audit) Exit (failure "Malformed")) (fun a => Ok (Option Audit) Exit (some a)) (readAudit k m r))) (fun f => Err (Option Audit) Exit (fail f)) r
+def combine : Option Audit -> Option Audit -> Route := fun a b => option quiet (fun x => option quiet (plan x) b) a
+def decide : Prod Checked Checked -> Route := fun p => fold (fun a => fold (combine a) (Err Prompt Exit) (second p)) (Err Prompt Exit) (first p)
+def propose : Key -> Task Route := fun k => map decide (both (map (sample shared alpha) (review auditA)) (map (sample k beta) (review auditB)))
+
+-- A winner marks only its rival as superseded. A correction takes priority.
+def other : Text -> Option Member := fun s => flagIf (same s "A") (some beta) (flagIf (same s "B") (some alpha) none)
+def loser : R -> Option Member := fun r => fold (fun v => other (text v)) (fun _ => none) r
+def finalize : Disposition -> Judgment -> Disposition := fun d j => fold d (fun replacement => replacement) j
+def label : Member -> Disposition -> Text := fun m d => fold (fold "A-ready" "A-needs-work" "A-superseded" d) (fold "B-ready" "B-needs-work" "B-superseded" d) m
+def final : Member -> Judgment -> Exit := fun m j => exit (label m (finalize superseded j)) Success
+def checked : Member -> Text -> Exit := fun m s => flagIf (same s "correct-ready") (final m (correct ready)) (flagIf (same s "upheld") (final m uphold) (flagIf (same s "") (final m uphold) (failure "Malformed")))
+def verify : Member -> Task Exit := fun m => map (fun r => fold (fun v => checked m (text v)) fail r) (ask clerk (fold verifyA verifyB m) cap)
+def afterRule : R -> Task Exit := fun r => fold (fun v => option (done (flagIf (same (text v) "") (exit "unruled" Success) (failure "Malformed"))) verify (loser r)) (fun f => done (fail f)) r
+def rule : Prompt -> Task Exit := fun p => then (ask clerk p cap) afterRule
+def resolve : Route -> Task Exit := fun p => fold rule done p
+
+def Discovery := Result Key Exit
+def partition : Text -> Discovery := fun s => flagIf (same s "AB") (Ok Key Exit shared) (flagIf (same s "A+B") (Ok Key Exit separate) (Err Key Exit (flagIf (same s "") (exit "empty" Success) (failure "Malformed"))))
+def initial : R -> Discovery := fun r => fold (fun v => partition (text v)) (fun f => Err Key Exit (fail f)) r
+def collect : Discovery -> Task Exit := fun d => fold (fun k => then (propose k) resolve) done d
+def workflow := then (map initial (ask clerk discover cap)) collect
+
+def has : Text -> List Text -> Flag := fun label xs => fold (fun x present => flagIf (same x label) flagYes present) flagNo xs
+def runAudit : List Text -> Task Exit := fun xs => flagIf (has "audit" xs) (flagIf (has "http" xs) workflow (done (failure "NoHTTP"))) (done (failure "NoRole"))
+def audit := entry (inputLimits 2 (bytes 8)) runAudit
+
+-- A missing report or a different cluster cannot create a contest.
+def grouping : Path (List Group) [group [aReport, bReport], group [bReport, aReport], group [aReport, otherReport], group [aReport], group []] [contest alpha beta, contest alpha beta, alone, alone, alone] := refl
+def keyLaw : Path (Prod (Option Audit) (Option Audit)) (pair (readAudit shared alpha good) (readAudit separate beta revise)) (pair (some aReport) (some otherReport)) := refl
+def ruling : Path (Prod (Option Member) (Option Member)) (pair (loser awardA) (loser awardB)) (pair (some beta) (some alpha)) := refl
+def correctedFirst : (d : Disposition) -> Path (Prod Disposition Disposition) (pair (finalize d uphold) (finalize d (correct ready))) (pair d ready) := fun d => refl
+def tier : (p : Prompt) -> Path (Prod (Task R) (Prod (Task R) (Task R))) (pair (fallback p blank) (pair (fallback p thrown) (fallback p good))) (pair (ask reserve p cap) (pair (ask reserve p cap) (done good))) := fun p => refl
+def preflight : Path (Prod (Task Exit) (Task Exit)) (pair (runAudit ["http"]) (runAudit ["audit"])) (pair (done (exit "NoRole" HandledFailure)) (done (exit "NoHTTP" HandledFailure))) := refl

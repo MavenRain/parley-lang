@@ -1,0 +1,3 @@
+-- Both operands are open. Preserve the full byte reservation here.
+def same : Text -> Text -> Text := fun x y => fold "lt" "eq" "gt" (compare x y)
+def ordered := entry (inputLimits 7 (bytes 8)) (fun xs => done (exit (fold same "" xs) Success))

@@ -96,6 +96,12 @@ check-providers: build/langc
 	$(S7_NODE) test/s8/transport.mjs
 	$(S7_DENO) test/s8/transport.mjs
 
+.PHONY: check-ports
+check-ports: build/langc build/agenttool
+	build/agenttool ports
+	$(S7_NODE) test/s10/workflow.mjs
+	$(S7_DENO) --allow-env=NODE_V8_COVERAGE --allow-read=build,test/s10 --allow-write=build --allow-run=build/langc,$(DENO) test/s10/workflow.mjs
+
 .PHONY: check-workflow
 check-workflow: build/langc build/s6tool build/flowscan
 	build/flowscan
@@ -206,7 +212,7 @@ build/toktool: probe/tokens.c
 token-count: build/toktool
 	build/toktool "$(RANKS)"
 
-check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents
+check: build build/gate build/tasktool build/s6tool build/flowscan build/mcptool build/mcpbounds check-clang probes check-db check-providers check-agents check-ports
 	build/mcpbounds
 	build/mcptool
 	build/fronttool

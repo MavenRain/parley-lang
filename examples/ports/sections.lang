@@ -1,0 +1,91 @@
+-- The returned scout token identifies the candidate for the same section.
+cell Outcome := shipped | held | noScout | noVerdict | malformed | stopped (fault : Fault)
+def R := Result Reply Fault
+def scout := Pi "scout" ReadOnly
+def verify := Pi "verify" ReadOnly
+def ok : Text -> R := fun s => Ok Reply Fault (reply s (counts none none none none none))
+def blank := ok ""
+def ship := ok "ship"
+def hold := ok "hold"
+def junk := ok "?"
+def denied := Err Reply Fault Denied
+def p01 := prompt "01"
+def p02 := prompt "02"
+def p03 := prompt "03"
+def p04 := prompt "04"
+def p05 := prompt "05"
+def p06 := prompt "06"
+def p07 := prompt "07"
+def p08 := prompt "08"
+def p09 := prompt "09"
+def p10 := prompt "10"
+def p11 := prompt "11"
+def p12 := prompt "12"
+def p13 := prompt "13"
+def p14 := prompt "14"
+def p15 := prompt "15"
+def p16 := prompt "16"
+def c01 := ok "01"
+def c02 := ok "02"
+def c03 := ok "03"
+def c04 := ok "04"
+def c05 := ok "05"
+def c06 := ok "06"
+def c07 := ok "07"
+def c08 := ok "08"
+def c09 := ok "09"
+def c10 := ok "10"
+def c11 := ok "11"
+def c12 := ok "12"
+def c13 := ok "13"
+def c14 := ok "14"
+def c15 := ok "15"
+def c16 := ok "16"
+
+def cap := limits (millis 10) (bytes 32) (bytes 0) 0 (millis 1)
+def same : Text -> Text -> Flag := fun x y => fold flagNo flagYes flagNo (compare x y)
+def broken : Reason -> Text := fun r => fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" r
+def why : Fault -> Text := fun f => fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" broken f
+def failure : Text -> Exit := fun s => exit s HandledFailure
+def fail : Fault -> Exit := fun f => failure (why f)
+
+-- A null answer is the empty reply. Only this case tries the next ask.
+def onEmpty : Task R -> R -> Task R := fun rest r => fold (fun v => flagIf (same (text v) "") rest (done r)) (fun _ => done r) r
+def threeTries : Task R -> Task R := fun request => fold (fun rest => then request (onEmpty rest)) request 2
+def attempts : Agent -> Prompt -> Task R := fun who p => flagIf (same (model who) "scout") (threeTries (ask scout p cap)) (flagIf (same (model who) "verify") (threeTries (ask verify p cap)) (done denied))
+def classify : Text -> Outcome := fun s => flagIf (same s "ship") shipped (flagIf (same s "hold") held (flagIf (same s "") noVerdict malformed))
+def verdict : R -> Outcome := fun r => fold (fun v => classify (text v)) stopped r
+-- Both IDs can be open. Compare each to the same closed section name.
+def names := [p01, p02, p03, p04, p05, p06, p07, p08, p09, p10, p11, p12, p13, p14, p15, p16]
+def matches : Prompt -> Text -> Flag := fun p s => fold (fun q rest => flagIf (same s (promptText q)) (same (promptText p) (promptText q)) rest) flagNo names
+def candidate : Prompt -> Text -> Task Outcome := fun p s => flagIf (same s "") (done noScout) (flagIf (matches p s) (map verdict (attempts verify (prompt s))) (done malformed))
+def afterScout : Prompt -> R -> Task Outcome := fun p r => fold (fun v => candidate p (text v)) (fun f => done (stopped f)) r
+def section : Prompt -> Task Outcome := fun p => then (attempts scout p) (afterScout p)
+def addSection : Prompt -> Task (List Outcome) -> Task (List Outcome) := fun p rest => map (fun pr => cons (first pr) (second pr)) (both (section p) rest)
+def seed : Task (List Outcome) := done nil
+
+-- With the role roster fixed the source observer can return full typed lists.
+def frontEight := fold addSection seed [p01, p02, p03, p04, p05, p06, p07, p08]
+def backEight := fold addSection seed [p09, p10, p11, p12, p13, p14, p15, p16]
+
+-- Encode two positions without losing a skip or requiring runtime append.
+def bad := failure "Malformed"
+def row : Outcome -> Text -> Text -> Text -> Text -> Exit := fun y s h d v => fold (exit s Success) (exit h Success) (exit d Success) (exit v Success) bad fail y
+def encodePair : Outcome -> Outcome -> Exit := fun x y => fold (row y "SS" "SH" "SD" "SV") (row y "HS" "HH" "HD" "HV") (row y "DS" "DH" "DD" "DV") (row y "VS" "VH" "VD" "VV") bad fail x
+def send : Prod Outcome Outcome -> Exit := fun p => encodePair (first p) (second p)
+def gather : List Outcome -> Prod Outcome Outcome := fun xs => fold (fun x rest => pair x (first rest)) (pair malformed malformed) xs
+
+cell Inputs := inputs (roles earlier later : Text)
+def collect : List Text -> Inputs := fun xs => fold (fun x rest => inputs x (roles rest) (earlier rest)) (inputs "" "" "") xs
+def missing := done (failure "NoFile")
+def prepare : Inputs -> Task Exit := fun i => flagIf (same (roles i) "SV") (flagIf (same (earlier i) "") missing (flagIf (same (later i) "") missing (map (fun l => send (gather l)) (fold addSection seed [prompt (earlier i), prompt (later i)])))) (done (failure "NoRole"))
+def runPair : List Text -> Task Exit := fun xs => prepare (collect xs)
+def sections := entry (inputLimits 3 (bytes 2)) runPair
+
+-- Exactly two retry opportunities. A fault never consumes one.
+def retries : (rest : Task R) -> (e : Fault) -> Path (List (Task R)) [onEmpty rest blank, onEmpty rest c15, onEmpty rest (Err Reply Fault e)] [rest, done c15, done (Err Reply Fault e)] := fun rest e => refl
+def three : (p : Prompt) -> Path (Task R) (attempts scout p) (then (ask scout p cap) (onEmpty (then (ask scout p cap) (onEmpty (ask scout p cap))))) := fun p => refl
+def conditional : Path (List (Task Outcome)) [afterScout p15 c15, afterScout p16 blank, afterScout p16 c15] [map verdict (attempts verify p15), done noScout, done malformed] := refl
+def outcomes : (e : Fault) -> Path (List Outcome) [verdict ship, verdict hold, verdict blank, verdict junk, verdict (Err Reply Fault e)] [shipped, held, noVerdict, malformed, stopped e] := fun e => refl
+def order : Path (List Exit) [send (pair shipped noScout), send (pair held shipped), send (pair noVerdict held)] [exit "SD" Success, exit "HS" Success, exit "VH" Success] := refl
+def noInput : Path (Prod (Task Exit) (Task Exit)) (pair (runPair ["SV", "01"]) (runPair ["S", "01", "02"])) (pair (done (exit "NoFile" HandledFailure)) (done (exit "NoRole" HandledFailure))) := refl

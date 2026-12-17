@@ -1,0 +1,69 @@
+# Independent pairs share tick zero. The second column is the occurrence.
+turn 1 scout p01 1
+at 1 1 c01
+turn 2 verify p01 1
+at 2 2 ship
+turn 3 scout p02 1
+at 3 1 c02
+turn 4 verify p02 1
+at 4 2 ship
+turn 5 scout p03 1
+at 5 1 c03
+turn 6 verify p03 1
+at 6 2 ship
+turn 7 scout p04 1
+at 7 1 c04
+turn 8 verify p04 1
+at 8 2 ship
+turn 9 scout p05 1
+at 9 1 c05
+turn 10 verify p05 1
+at 10 2 ship
+turn 11 scout p06 1
+at 11 1 c06
+turn 12 verify p06 1
+at 12 2 ship
+turn 13 scout p07 1
+at 13 1 c07
+turn 14 verify p07 1
+at 14 2 ship
+turn 15 scout p08 1
+at 15 1 c08
+turn 16 verify p08 1
+at 16 2 ship
+turn 17 scout p09 1
+at 17 1 c09
+turn 18 verify p09 1
+at 18 2 ship
+turn 19 scout p10 1
+at 19 1 c10
+turn 20 verify p10 1
+at 20 2 ship
+turn 21 scout p11 1
+at 21 1 c11
+turn 22 verify p11 1
+at 22 2 ship
+turn 23 scout p12 1
+at 23 1 c12
+turn 24 verify p12 1
+at 24 2 ship
+turn 25 scout p13 1
+at 25 1 c13
+turn 26 verify p13 1
+at 26 2 ship
+turn 27 scout p14 1
+at 27 1 c14
+turn 28 verify p14 1
+at 28 2 ship
+turn 29 scout p15 1
+at 29 2 blank
+turn 30 scout p15 1
+at 30 2 c15
+turn 31 verify p15 1
+at 31 2 ship
+turn 32 scout p16 1
+at 32 1 blank
+turn 33 scout p16 1
+at 33 2 blank
+turn 34 scout p16 1
+at 34 2 blank

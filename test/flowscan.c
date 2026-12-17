@@ -1,6 +1,7 @@
 /* The independent reader must bind every byte to the checked entry. */
 #include "front/check.h"
 #include "front/front.h"
+#include "front/text.h"
 #include "flow.h"
 #include "target.h"
 
@@ -52,7 +53,20 @@ static void descriptors(Flow *f) {
   require(flow_verify(f), "restored descriptor", 0);
 }
 
-static void scan(const char *file, const char *entry, int serial) {
+/* The loop immediately before the byte reads compares the common prefix.
+   Count all argument length specializations, including the empty literal. */
+static void prefix_loops(const Flow *flow, uint32_t limit) {
+  uint32_t found = 0;
+  for (uint32_t i = 1; i < flow->count; ++i) {
+    if (flow->code[i].op != F_BYTE || flow->code[i-1].op != F_LOOP) continue;
+    require(flow->code[i-1].a == limit, "literal byte limit", i);
+    ++found;
+  }
+  uint32_t inputs = flow->budget.inputs;
+  require(found == inputs * (inputs + 1u) / 2u, "number of comparisons", found);
+}
+
+static void scan(const char *file, const char *entry, int serial, uint32_t limit) {
   Arena arena;
   Diag diag;
   Machine m;
@@ -73,6 +87,7 @@ static void scan(const char *file, const char *entry, int serial) {
           flow_compile(&m, id, &b, &flow) && target_flow_module(flow, &binary, &len),
           "generate", 0);
   require(target_flow_scan(flow, binary, len), "good bytes", 0);
+  if (limit) prefix_loops(flow, limit);
   if (serial) descriptors(flow);
   --flow->steps;
   require(!target_flow_scan(flow, binary, len), "work claim", 0);
@@ -103,7 +118,7 @@ static void scan(const char *file, const char *entry, int serial) {
     require(!target_flow_scan(flow, copy, i), "truncation accepted", i);
   }
   printf("%s byte scan: %zu single-byte mutants and %zu truncations refused\n",
-         serial ? "S8" : "S6", len, len);
+         limit ? entry : serial ? "S8" : "S6", len, len);
   free(copy);
   free(binary);
   flow_free(flow);
@@ -111,7 +126,12 @@ static void scan(const char *file, const char *entry, int serial) {
 }
 
 int main(void) {
-  scan("test/s6/workflows.lang", "lRace", 0);
-  scan("test/s8/turns.lang", "startLog", 1);
+  scan("test/s6/workflows.lang", "lRace", 0, 0);
+  scan("test/s8/turns.lang", "startLog", 1, 0);
+  scan("test/s6/boundaries.lang", "reader", 0, TEXT_BYTES_MAX);
+  scan("test/s10/compare.lang", "empty", 0, TEXT_BYTES_MAX);
+  scan("test/s10/compare.lang", "tags", 0, 3);
+  scan("test/s10/compare.lang", "reverseTags", 0, 3);
+  scan("test/s10/compare.lang", "allEmpty", 0, 1);
   return 0;
 }

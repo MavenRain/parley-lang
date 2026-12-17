@@ -1,0 +1,16 @@
+-- Each compare has a known operand. Its byte length bounds the common prefix.
+def mark : Text -> Text -> Text := fun x rest => fold "smaller" rest "larger" (compare x "水")
+def checkTags : List Text -> Text := fun xs => fold mark "same" xs
+def forward : Path (List Text) [checkTags ["水", "水"], checkTags ["水", "氳"], checkTags ["水", "水a"]] ["same", "smaller", "larger"] := refl
+def tags := entry (inputLimits 6 (bytes 8)) (fun xs => done (exit (checkTags xs) Success))
+
+def reverse : Text -> Text -> Text := fun x rest => fold "smaller" rest "larger" (compare "水" x)
+def backwards : List Text -> Text := fun xs => fold reverse "same" xs
+def swapped : Path (List Text) [backwards ["水", "水"], backwards ["水", "氳"], backwards ["水", "水a"]] ["same", "larger", "smaller"] := refl
+def reverseTags := entry (inputLimits 6 (bytes 8)) (fun xs => done (exit (backwards xs) Success))
+def empty := entry (inputLimits 1 (bytes 8)) (fun xs => done (exit (fold (fun x _ => fold "lt" "eq" "gt" (compare x "")) "absent" xs) Success))
+
+-- Repeated empty literals need a tight induction limit even when no byte is read.
+def onlyEmpty : List Text -> Text := fun xs => fold (fun x rest => fold "lt" rest "gt" (compare x "")) "eq" xs
+def allEmpty := entry (inputLimits 6 (bytes 8)) (fun xs => done (exit (onlyEmpty xs) Success))
+def zeroWidth : Path (List Text) [onlyEmpty ["", ""], onlyEmpty ["", "水"]] ["eq", "gt"] := refl

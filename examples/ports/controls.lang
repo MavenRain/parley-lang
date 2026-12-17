@@ -1,0 +1,59 @@
+-- Independent controls. None of the four ports requires a race or a session.
+cell Prefix := start | part | complete | invalid
+def R := Result Reply Fault
+def Log := Prod Prefix R
+def bot := Pi "dialog" ReadOnly
+def a := prompt "A"
+def b := prompt "B"
+def c := prompt "C"
+def rA := reply "B" (counts none none none none none)
+def rB := reply "C" (counts none none none none none)
+def okA := Ok Reply Fault rA
+def okB := Ok Reply Fault rB
+def denied := Err Reply Fault Denied
+def lost := Err Reply Fault (Broken LostSession)
+def chunkA := Delta "A"
+def chunkB := Delta "B"
+def reset := Snapshot "AB"
+def tool := Tool (pair ReadTool Started)
+
+def cap := limits (millis 10) (bytes 32) (bytes 0) 0 (millis 1)
+def inputs := inputLimits 0 (bytes 0)
+def broken : Reason -> Text := fun r => fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" r
+def why : Fault -> Text := fun f => fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" broken f
+def failure : Text -> Exit := fun s => exit s HandledFailure
+def fail : Fault -> Exit := fun f => failure (why f)
+def success : Reply -> Exit := fun r => exit (text r) Success
+def report : R -> Exit := fun r => fold success fail r
+
+-- Exhaustion returns the last observed reply, with no extra step or ask.
+def next : Unit -> Reply -> Option (Prod Prompt Unit) := fun s r => some (pair (prompt (text r)) s)
+def conversation := dialog next unit
+def latest : Reply -> Option Reply -> Option Reply := fun r last => option (some r) (fun _ => last) last
+def empty : Option Reply := none
+def lastOf : List Reply -> Exit := fun xs => option (failure "empty") success (fold latest empty xs)
+def lastReply : Result (List Reply) Fault -> Exit := fun r => fold lastOf fail r
+def follow := entry inputs (fun _ => map lastReply (converse bot a cap 2 conversation))
+def exhaust := entry inputs (fun _ => map lastReply (converse bot a cap 1 conversation))
+
+def left := ask bot a cap
+def right := ask bot b cap
+def race := entry inputs (fun _ => map report (first left right))
+
+-- A tiny collector for the two expected chunks. A snapshot replaces the prefix.
+def same : Text -> Text -> Flag := fun x y => fold flagNo flagYes flagNo (compare x y)
+def delta : Prefix -> Text -> Prefix := fun p s => fold (flagIf (same s "A") part invalid) (flagIf (same s "B") complete invalid) invalid invalid p
+def snapshot : Text -> Prefix := fun s => flagIf (same s "AB") complete (flagIf (same s "A") part (flagIf (same s "") start invalid))
+def observe : Prefix -> Event -> Prefix := fun p e => fold (delta p) snapshot (fun _ => p) e
+def finish : Prefix -> R -> Log := fun p r => pair p r
+def withPrefix : Fault -> Exit := fun f => failure (fold "AB:Refused" "AB:TimedOut" "AB:Over" "AB:Limited" "AB:Denied" "AB:Unavailable" "AB:Cancelled" (fun _ => "AB:Broken") f)
+def showLog : Log -> Exit := fun l => fold (report (second l)) (failure "partial") (fold success withPrefix (second l)) (failure "invalid") (first l)
+def events := limits (millis 10) (bytes 32) (bytes 4) 3 (millis 1)
+def stream := entry inputs (fun _ => map showLog (watch bot a events start observe finish))
+
+def nextLaw : (r : Reply) -> Path (Option (Prod Prompt Dialog)) (step conversation r) (some (pair (prompt (text r)) conversation)) := fun r => refl
+def streamLaw : (e : Fault) -> Path (Prod Log Log) (pair (finish (observe (observe start chunkA) chunkB) (Err Reply Fault e)) (finish (observe (observe invalid reset) tool) (Err Reply Fault e))) (pair (pair complete (Err Reply Fault e)) (pair complete (Err Reply Fault e))) := fun e => refl
+def prefixes : Path (List Prefix) [observe start chunkB, observe part chunkA, observe part chunkB, observe complete chunkA] [invalid, invalid, complete, invalid] := refl
+def streamFault : Path Exit (showLog (pair complete denied)) (exit "AB:Denied" HandledFailure) := refl
+def ordered : Path (Prod Exit Exit) (pair (lastReply (Ok (List Reply) Fault [rA])) (lastReply (Ok (List Reply) Fault [rA, rB]))) (pair (exit "B" Success) (exit "C" Success)) := refl
+def fair : Path (Task R) (first left right) (first right left) := firstSwap R left right

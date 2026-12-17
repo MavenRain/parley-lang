@@ -1,0 +1,7 @@
+turn 1 bot a 1
+at 1 1 okA
+at 1 2 denied
+turn 2 bot b 1
+at 2 2 okB
+turn 3 bot c 1
+at 3 1 lost

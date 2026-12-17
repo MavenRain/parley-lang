@@ -496,8 +496,8 @@ remains. The implementation choices below still need verification.
 | O5 | Event representation, stream scope, decode and ABI | S4 fixes [checked data and codecs](docs/DATA.md). S5 handles stream order, snapshots, overflow, terminal errors and late records. S6 fixes [ABI 1](docs/WORKFLOW.md#abi-1) layouts, validation, missing vs measured-zero counts and tags. S7 checks split UTF-8 and provider records. S8 scopes a fresh fold to each turn through `watchDialog`. |
 | O6 | SDK capabilities and confinement | [S7](docs/PROVIDERS.md) checks pinned packages, mode enforcement, buffering, retry control, loss of session and cancellation on both engines. ACP still lacks policy proof. Pi requires a configured model and refuses WorkspaceWrite. S8 checks serial reuse only for tool-free ReadOnly Pi. Require fresh approval and a cap for any live test. |
 | O7 | Bounds on actual hosts | S5 checks InputLimits, Entry and mock budgets. S6 establishes the [execution envelope](docs/WORKFLOW.md#resource-limits-and-o7) with capacity and JSPI checks, separate P and W reporting and supervised expiry on both engines. S7 checks adapter reservations, unaccounted work, child deadlines and bounded close. S8 bounds dialog steps and history. S9 verifies [JSON Entry bounds](docs/TOOLS.md) against `bounds` and both launchers. |
-| O8 | Survey gaps and minimality | S10 runs the four [mock ports](docs/CORPUS.md#ranked-s10-ports). Try grouping, deduplication, retry, incremental decoding and panels as bounded folds first. Check missing file and HTTP inputs at the entry boundary. Bring a minimal counterexample before proposing a new primitive. |
-| O9 | Adoption and funding | S10 delivers drafts for user installation. S11 awaits user-supplied prices, payee, facilitator and channels, and separate approval for listing. No S1 publication, payment setup or global rule installation. |
+| O8 | Survey gaps and minimality | S10 checks the four [bounded mock ports](docs/PORTS.md) and missing input cases. Folds, finite tags and existing Tasks suffice for these schedules. The 96-call round needs a split. Open decoders and global timing across groups remain outside the result. Require a minimal counterexample before proposing a primitive. |
+| O9 | Adoption and funding | The [S10 drafts](docs/RULES.md) await user review and installation. S11 awaits user-supplied prices, payee, facilitator and channels, and separate approval for listing. No publication or payment setup in S10. |
 
 ## 10. Milestones
 
@@ -519,4 +519,4 @@ tasks, the offline source oracle, the embedded Wasm and JSPI executable
 for pinned Node and Deno and the [provider adapters](docs/PROVIDERS.md).
 S8 adds guarded dialogs and the MCP server. S9 adds the canonical
 formatter, file check reports and [graded examples](SKILL.md).
-The ranked mock ports and rule drafts remain in S10.
+S10 adds offline comparisons for the ranked prompt portions and rule drafts.

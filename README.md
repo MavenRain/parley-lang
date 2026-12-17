@@ -140,6 +140,8 @@ stay offline. No SDK, provider account or key is bundled.
 
 - [PLAN](docs/PLAN.md) records the requirements, S1 rulings and slices.
 - [CORPUS](docs/CORPUS.md) ranks ports and gives mock schedules.
+- [PORTS](docs/PORTS.md) shows how to run the four ports and explains the split.
+- [RULES](docs/RULES.md) proposes two global rules for user review.
 - [AGENTS](AGENTS.md) gives project commands and testing guidance.
 - [TOOLS](docs/TOOLS.md) documents canonical form, report fields, hints and exit codes.
 - [TOKENS](docs/TOKENS.md) compares matched Parley, Python and Rust source.

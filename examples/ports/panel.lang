@@ -1,0 +1,66 @@
+-- Only the review barrier and its decision. The build is an inert input.
+cell Lens := gate | logic | scan
+cell View := empty | seen (source : Lens) | invalid | failed (cause : Fault)
+cell Decision := fix | reject | blocked | malformed | interrupted (reasonForStop : Fault)
+def Panel := Prod View (Prod View View)
+def R := Result Reply Fault
+def a := Pi "gate" ReadOnly
+def b := Pi "logic" ReadOnly
+def c := Pi "scan" ReadOnly
+def judge := Pi "adjudicate" ReadOnly
+def checkA := prompt "gate"
+def checkB := prompt "logic"
+def checkC := prompt "scan"
+def full := prompt "adjudicate-ABC"
+def noA := prompt "adjudicate-_BC"
+def noB := prompt "adjudicate-A_C"
+def noC := prompt "adjudicate-AB_"
+def onlyA := prompt "adjudicate-A__"
+def onlyB := prompt "adjudicate-_B_"
+def ok : Text -> R := fun s => Ok Reply Fault (reply s (counts none none none none none))
+def gateOK := ok "A"
+def finding := ok "B"
+def dispute := ok "C"
+def accept := ok "fix"
+def decline := ok "reject"
+def blank := ok ""
+def junk := ok "?"
+def denied := Err Reply Fault Denied
+
+def cap := limits (millis 10) (bytes 32) (bytes 0) 0 (millis 1)
+def same : Text -> Text -> Flag := fun x y => fold flagNo flagYes flagNo (compare x y)
+def broken : Reason -> Text := fun r => fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" r
+def why : Fault -> Text := fun f => fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" broken f
+def failure : Text -> Exit := fun s => exit s HandledFailure
+def fail : Fault -> Exit := fun f => failure (why f)
+
+-- Check the identity at each position before selecting a prompt for the join.
+def letter : Lens -> Text := fun l => fold "A" "B" "C" l
+def tagged : Lens -> Text -> View := fun l s => flagIf (same s "") empty (flagIf (same s (letter l)) (seen l) invalid)
+def readView : Lens -> R -> View := fun l r => fold (fun v => tagged l (text v)) failed r
+def lenses : Prod R (Prod R R) -> Panel := fun p => pair (readView gate (first p)) (pair (readView logic (first (second p))) (readView scan (second (second p))))
+def present : View -> Flag := fun v => fold flagNo (fun _ => flagYes) flagNo (fun _ => flagNo) v
+def chooseC : View -> Prompt -> Prompt -> Option Prompt := fun v yes no => some (flagIf (present v) yes no)
+def choose : View -> View -> View -> Option Prompt := fun x y z => flagIf (present x) (flagIf (present y) (chooseC z full noC) (chooseC z noB onlyA)) (flagIf (present y) (chooseC z noA onlyB) none)
+def question : Panel -> Option Prompt := fun p => choose (first p) (first (second p)) (second (second p))
+
+def issue : View -> Option Exit -> Option Exit := fun v rest => fold rest (fun _ => rest) (some (failure "Malformed")) (fun f => some (fail f)) v
+def issues : Panel -> Option Exit := fun p => issue (first p) (issue (first (second p)) (issue (second (second p)) none))
+def decideText : Text -> Decision := fun s => flagIf (same s "fix") fix (flagIf (same s "reject") reject (flagIf (same s "") blocked malformed))
+def decide : R -> Decision := fun r => fold (fun v => decideText (text v)) interrupted r
+def answer : Decision -> Exit := fun d => fold (exit "fix" Success) (exit "reject" Success) (failure "blocked-judge") (failure "Malformed") fail d
+def adjudicate : Prompt -> Task Exit := fun q => map (fun r => answer (decide r)) (ask judge q cap)
+def join : Panel -> Task Exit := fun p => option (option (done (failure "blocked-verify")) adjudicate (question p)) done (issues p)
+def review := then (map lenses (both (ask a checkA cap) (both (ask b checkB cap) (ask c checkC cap)))) join
+
+def has : Text -> List Text -> Flag := fun label xs => fold (fun x present => flagIf (same x label) flagYes present) flagNo xs
+def runPanel : List Text -> Task Exit := fun xs => flagIf (has "GLSJ" xs) (flagIf (has "build" xs) review (done (failure "NoFile"))) (done (failure "NoRole"))
+def panel := entry (inputLimits 2 (bytes 8)) runPanel
+
+-- Null gate and logic block even if the scan finds something.
+def barrier : Path (Prod Panel (Option Prompt)) (pair (lenses (pair gateOK (pair finding dispute))) (question (lenses (pair gateOK (pair finding dispute))))) (pair (pair (seen gate) (pair (seen logic) (seen scan))) (some full)) := refl
+def absent : (v : View) -> Path (Option Prompt) (question (pair empty (pair empty v))) none := fun v => refl
+def partial : Path (List (Option Prompt)) [question (pair (seen gate) (pair empty empty)), question (pair empty (pair (seen logic) (seen scan)))] [some onlyA, some noA] := refl
+def verdicts : (e : Fault) -> Path (List Decision) [decide accept, decide decline, decide blank, decide junk, decide (Err Reply Fault e)] [fix, reject, blocked, malformed, interrupted e] := fun e => refl
+def preserve : (e : Fault) -> Path View (readView gate (Err Reply Fault e)) (failed e) := fun e => refl
+def noPanel : Path (Task Exit) (runPanel ["build"]) (done (exit "NoRole" HandledFailure)) := refl

@@ -180,6 +180,9 @@ the four ranked excerpts needs a same-session follow-up or a first-result
 race on the inspected paths. Add separate mock cases for both, including
 a late loser, a stream ending in a fault and exhaustion after one turn.
 
+See the [S10 results](PORTS.md) for the executable fixtures, source
+references, measured budgets and limits of the comparison.
+
 ## Fit to the minimum base
 
 | PLAN group | Need and limit |

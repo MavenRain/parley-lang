@@ -10,9 +10,15 @@
 #include <string.h>
 
 typedef struct {
+  uint32_t at, bound;
+} Prefix;
+
+typedef struct {
   Machine *m;
   Flow *f;
   uint32_t next, capacity, data_cap, watches;
+  Prefix *prefixes;
+  uint32_t prefix_count, prefix_cap;
   uint32_t lease[FLOW_WATCHES];
   uint32_t repeat, arena, branches, links;
   uint32_t dependency, carried[FLOW_LOCALS];
@@ -301,7 +307,37 @@ static uint32_t order(Builder *b, uint32_t a, uint32_t x) {
   return ins(b, F_ADD, ins(b, F_SUB, one, lt), gt);
 }
 
-static uint32_t compare_text(Builder *b, uint32_t lhs, uint32_t rhs) {
+static void comparison_loop(Builder *b, const Value *v) {
+  /* min(len, other) cannot exceed either literal's UTF-8 byte length.
+     F_LOOP requires a positive limit. The min guard skips empty prefixes. */
+  uint32_t bound = TEXT_BYTES_MAX;
+  for (unsigned i = 0; i < 2 && !b->failed; ++i) {
+    const Value *arg = v->args[i];
+    if (arg->kind == VAL_TEXT && arg->text.len < bound) bound = (uint32_t)arg->text.len;
+  }
+  uint32_t at = b->f->count;
+  emit(b, F_LOOP, local(b), TEXT_BYTES_MAX, 0, 0);
+  if (bound == TEXT_BYTES_MAX || b->failed) return;
+  void *p = b->prefixes;
+  if (!grow(b, &p, &b->prefix_cap, b->prefix_count + 1, FLOW_CODE, sizeof(Prefix))) return;
+  b->prefixes = p;
+  b->prefixes[b->prefix_count++] = (Prefix){at, bound ? bound : 1u};
+}
+
+/* Keep byte-for-byte scan compatibility for existing images. If the
+   original bounds fail, only shorten recorded literal loops and require
+   the same complete verification, including the 20M visit ceiling. */
+static int verify_bounds(Builder *b) {
+  if (flow_verify(b->f)) return 1;
+  if (!b->prefix_count) return 0;
+  for (uint32_t i = 0; i < b->prefix_count; ++i) {
+    Prefix p = b->prefixes[i];
+    b->f->code[p.at].a = p.bound;
+  }
+  return flow_verify(b->f);
+}
+
+static uint32_t compare_text(Builder *b, uint32_t lhs, uint32_t rhs, const Value *v) {
   uint32_t len = load(b, lhs, 0), other = load(b, rhs, 0);
   uint32_t a = load(b, lhs, 4), x = load(b, rhs, 4);
   uint32_t max = imm(b, TEXT_BYTES_MAX);
@@ -313,7 +349,7 @@ static uint32_t compare_text(Builder *b, uint32_t lhs, uint32_t rhs) {
   end(b);
   uint32_t result = order(b, len, other);
   when(b, min);
-  emit(b, F_LOOP, local(b), TEXT_BYTES_MAX, 0, 0);
+  comparison_loop(b, v);
   uint32_t l = ins(b, F_BYTE, a, 0), r = ins(b, F_BYTE, x, 0);
   uint32_t same = ins(b, F_EQ, l, r);
   unless(b, same);
@@ -421,7 +457,7 @@ static uint32_t expr(Builder *b, const Value *v, unsigned depth) {
   if ((v->op == OP_NAT_EQ || v->op == OP_NAT_LE || v->op == OP_COMPARE) && v->argc == 2) {
     uint32_t left = expr(b, v->args[0], depth+1);
     uint32_t right = expr(b, v->args[1], depth+1);
-    if (v->op == OP_COMPARE) return compare_text(b, left, right);
+    if (v->op == OP_COMPARE) return compare_text(b, left, right, v);
     uint32_t yes = ins(b, v->op == OP_NAT_EQ ? F_NAT_EQ : F_NAT_LE, left, right);
     return cell(b, ins(b, F_EQ, yes, F_ZERO), 0);
   }
@@ -852,8 +888,9 @@ int flow_compile(Machine *m, uint32_t index, const TaskBudget *budget, Flow **ou
     f->code[init].a = f->heap;
     if (f->heap > FLOW_BYTES || f->arena > FLOW_BYTES - f->heap) reserve_error(&b);
     f->pages = (f->heap + f->arena + 65535u) / 65536u;
-    if (!flow_verify(f)) reserve_error(&b);
+    if (!verify_bounds(&b)) reserve_error(&b);
   }
+  free(b.prefixes);
   int ok = !b.failed && !m->diag->set;
   if (ok && out) ok = flow_manifest(m, f);
   if (ok && out) *out = f;

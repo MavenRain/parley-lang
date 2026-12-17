@@ -1,0 +1,96 @@
+-- Two precomputed shards. Keys already include the resolved line.
+cell File := fileA | fileB
+cell Key := location (file : File) (line : Nat)
+cell Level := high | medium
+cell Finding := issue (key : Key) (severity : Level) (title : Text)
+cell Batch := clean | single (lead : Finding) (also : Option Text) | distinct (one two : Finding)
+cell Review := dismiss | affirm | lower
+cell Action := discard | retain | escalate
+def k := location fileA 7
+def j := location fileB 7
+def minor := issue k medium "left"
+def major := issue k high "right"
+def elsewhere := issue j high "right"
+def finder := Pi "finder" ReadOnly
+def skeptic := Pi "verify" ReadOnly
+def critic := Pi "escalate" ReadOnly
+def left := prompt "shard-left"
+def right := prompt "shard-right"
+def merged := prompt "verify-a:7-high-right-also-left"
+def singleHigh := prompt "verify-a:7-high-right"
+def singleMedium := prompt "verify-a:7-medium-left"
+def different := prompt "verify-a:7-b:7"
+def refute := prompt "refute-a:7"
+def singleOther := prompt "verify-b:7-high-right"
+def refuteOther := prompt "refute-b:7"
+def R := Result Reply Fault
+def ok : Text -> R := fun s => Ok Reply Fault (reply s (counts none none none none none))
+def lowKey := ok "a:7-medium"
+def highKey := ok "a:7-high"
+def otherKey := ok "b:7-high"
+def yes := ok "upheld"
+def no := ok "dismissed"
+def reduce := ok "to-medium"
+def rejected := ok "refuted"
+def survives := ok "stands"
+def blank := ok ""
+def junk := ok "?"
+def denied := Err Reply Fault Denied
+
+def cap := limits (millis 10) (bytes 32) (bytes 0) 0 (millis 1)
+def same : Text -> Text -> Flag := fun x y => fold flagNo flagYes flagNo (compare x y)
+def broken : Reason -> Text := fun r => fold "Transport" "MalformedReply" "LostSession" "ProcessExit" "UnknownReason" r
+def why : Fault -> Text := fun f => fold "Refused" "TimedOut" "Over" "Limited" "Denied" "Unavailable" "Cancelled" broken f
+def failure : Text -> Exit := fun s => exit s HandledFailure
+def fail : Fault -> Exit := fun f => failure (why f)
+
+-- The right fold sees the earlier input last. It wins a severity tie.
+def prefer : Finding -> Finding -> Flag := fun x y => fold flagYes (fold flagNo flagYes (severity y)) (severity x)
+def merge : Finding -> Finding -> Batch := fun x y => single (flagIf (prefer x y) x y) (flagIf (same (title x) (title y)) none (some (flagIf (prefer x y) (title y) (title x))))
+def sameFile : File -> File -> Flag := fun x y => fold (fold flagYes flagNo y) (fold flagNo flagYes y) x
+def sameKey : Key -> Key -> Flag := fun x y => flagIf (sameFile (file x) (file y)) (natEq (line x) (line y)) flagNo
+def combine : Finding -> Finding -> Batch := fun x y => flagIf (sameKey (key x) (key y)) (merge x y) (distinct x y)
+def insert : Finding -> Batch -> Batch := fun f batch => fold (single f none) (fun g _ => combine f g) (fun _ _ => batch) batch
+def dedup : List Finding -> Batch := fun xs => fold insert clean xs
+def together : Option Finding -> Option Finding -> Batch := fun x y => option (option clean (fun b => dedup [b]) y) (fun a => option (dedup [a]) (fun b => dedup [a, b]) y) x
+
+def Hit := Result (Option Finding) Exit
+def found : Finding -> Hit := fun f => Ok (Option Finding) Exit (some f)
+def readHit : Text -> Hit := fun s => flagIf (same s "") (Ok (Option Finding) Exit none) (flagIf (same s "a:7-medium") (found minor) (flagIf (same s "a:7-high") (found major) (flagIf (same s "b:7-high") (found elsewhere) (Err (Option Finding) Exit (failure "Malformed")))))
+def result : R -> Hit := fun r => fold (fun v => readHit (text v)) (fun f => Err (Option Finding) Exit (fail f)) r
+def Search := Result Batch Exit
+def join : Prod Hit Hit -> Search := fun p => fold (fun a => fold (fun b => Ok Batch Exit (together a b)) (Err Batch Exit) (second p)) (Err Batch Exit) (first p)
+def search := map join (both (map result (ask finder left cap)) (map result (ask finder right cap)))
+
+-- One verdict tag per batch. In the distinct case both receive that tag.
+def zero := exit "0" Success
+def oneResult := exit "1" Success
+def twoResults := exit "2" Success
+def target : Level -> Review -> Action := fun level v => fold discard (fold escalate retain level) retain v
+def parseReview : Text -> Result Review Exit := fun s => flagIf (same s "upheld") (Ok Review Exit affirm) (flagIf (same s "to-medium") (Ok Review Exit lower) (flagIf (same s "dismissed") (Ok Review Exit dismiss) (flagIf (same s "") (Ok Review Exit dismiss) (Err Review Exit (failure "Malformed")))))
+def verdict : R -> Result Review Exit := fun r => fold (fun v => parseReview (text v)) (fun f => Err Review Exit (fail f)) r
+def count : Flag -> Text -> Exit := fun extra s => flagIf (same s "refuted") (flagIf extra oneResult zero) (flagIf (same s "stands") (flagIf extra twoResults oneResult) (flagIf (same s "") (flagIf extra twoResults oneResult) (failure "Malformed")))
+def remaining : Flag -> R -> Exit := fun extra r => fold (fun v => count extra (text v)) fail r
+def afterRefute := remaining flagNo
+
+cell ReviewBatch := batch (question : Prompt) (maximum : Level) (challenge : Prompt) (extra : Flag)
+def more : ReviewBatch -> Review -> Task Exit := fun b v => fold (done zero) (done (flagIf (extra b) twoResults oneResult)) (map (remaining (extra b)) (ask critic (challenge b) cap)) (target (maximum b) v)
+def verify : ReviewBatch -> Task Exit := fun b => then (map verdict (ask skeptic (question b) cap)) (fun r => fold (more b) done r)
+def alone : Finding -> Option Text -> ReviewBatch := fun f title2 => batch (option (fold (flagIf (sameFile (file (key f)) fileB) singleOther singleHigh) singleMedium (severity f)) (fun _ => merged) title2) (severity f) (flagIf (sameFile (file (key f)) fileB) refuteOther refute) flagNo
+def plan : Batch -> Option ReviewBatch := fun b => fold none (fun f t => some (alone f t)) (fun _ _ => some (batch different high refuteOther flagYes)) b
+def checkBatch : Batch -> Task Exit := fun b => option (done zero) verify (plan b)
+def workflow : Task Exit := then search (fun r => fold checkBatch done r)
+
+def has : Text -> List Text -> Flag := fun label xs => fold (fun x present => flagIf (same x label) flagYes present) flagNo xs
+def supplied : List Text -> Flag := fun xs => second (fold (fun _ past => pair flagYes (first past)) (pair flagNo flagNo) xs)
+def runContext : List Text -> Task Exit := fun xs => flagIf (has "FVE" xs) (flagIf (supplied xs) (flagIf (has "shards" xs) workflow (done (failure "NoFile"))) (done (failure "NoFile"))) (done (failure "NoRole"))
+def context := entry (inputLimits 2 (bytes 8)) runContext
+
+-- Retain the stronger record. Arrival order does not choose the winner.
+def duplicate : Path (Prod Batch Batch) (pair (dedup [minor, major]) (dedup [major, minor])) (pair (single major (some "left")) (single major (some "left"))) := refl
+def byAddress : Path (Prod Batch Batch) (pair (dedup [minor, elsewhere]) (dedup [])) (pair (distinct minor elsewhere) clean) := refl
+def identical : Path Batch (dedup [major, major]) (single major none) := refl
+def stable : (f : Finding) -> Path Batch (insert f clean) (single f none) := fun f => refl
+def eligibility : Path (List Action) [target high affirm, target high lower, target medium affirm, target high dismiss] [escalate, retain, retain, discard] := refl
+def rejection : Path (Prod Exit Exit) (pair (afterRefute rejected) (afterRefute survives)) (pair (exit "0" Success) (exit "1" Success)) := refl
+def noContext : Path (Prod (Task Exit) (Task Exit)) (pair (runContext ["shards"]) (runContext ["FVE"])) (pair (done (exit "NoRole" HandledFailure)) (done (exit "NoFile" HandledFailure))) := refl

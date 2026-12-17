@@ -1,4 +1,4 @@
-/* The public S9 commands, using the real CLI, SQLite and both mock launchers. */
+/* The public CLI, stored graphs and mock launchers for the S9 and S10 gates. */
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE 1
 #include <dirent.h>
@@ -24,11 +24,12 @@ static char result[2097152], fault[65536], saved[2097152];
 static unsigned assertions, calls, refused, images, worlds, graphs, budgets;
 static sqlite3 *json;
 static const char *subject = "startup";
+static const char *suite = "S9";
 
 static void check(int ok, const char *what, int line) {
   if (!ok) {
-    fprintf(stderr, "S9 FAIL line %d in %s (%s), command %u, %s\n%.1600s%.800s\n",
-            line, subject, dir, calls, what, result, fault);
+    fprintf(stderr, "%s FAIL line %d in %s (%s), command %u, %s\n%.1600s%.800s\n",
+            suite, line, subject, dir, calls, what, result, fault);
     exit(1);
   }
   ++assertions;
@@ -408,6 +409,17 @@ static void check_budgets(const char *file) {
   REQUIRE(rc == SQLITE_DONE && sqlite3_finalize(rows) == SQLITE_OK);
 }
 
+static sqlite3 *open_pair(const char *left, const char *right) {
+  sqlite3 *db = NULL;
+  REQUIRE(sqlite3_open_v2(left, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK);
+  char *attach = sqlite3_mprintf("ATTACH %Q AS printed", right);
+  REQUIRE(attach && sqlite3_exec(db, attach, NULL, NULL, NULL) == SQLITE_OK);
+  sqlite3_free(attach);
+  return db;
+}
+
+static void compare_tables(sqlite3 *db);
+
 /* RESULT contains the successful report on FILE. */
 static void check_graph(const char *file) {
   char left[128], right[128];
@@ -419,11 +431,7 @@ static void check_graph(const char *file) {
   REQUIRE(!strcmp(result, saved));
   RUN(0, CLI, "--db", left, "add", (char *)file);
   RUN(0, CLI, "--db", right, "add", src);
-  sqlite3 *db = NULL;
-  REQUIRE(sqlite3_open_v2(left, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK);
-  char *attach = sqlite3_mprintf("ATTACH %Q AS printed", right);
-  REQUIRE(attach && sqlite3_exec(db, attach, NULL, NULL, NULL) == SQLITE_OK);
-  sqlite3_free(attach);
+  sqlite3 *db = open_pair(left, right);
   /* Format 1 tags distinguish source definitions (01), cells (02) and
      cocells (03). Each cocell also stores its generated bisimulation law.
      Count by binding, since distinct names can share the same key. */
@@ -441,6 +449,13 @@ static void check_graph(const char *file) {
   REQUIRE(sqlite3_bind_text(laws, 2, result, -1, SQLITE_STATIC) == SQLITE_OK);
   REQUIRE(sqlite3_step(laws) == SQLITE_ROW && sqlite3_column_int(laws, 0) == 1);
   REQUIRE(sqlite3_finalize(laws) == SQLITE_OK);
+  compare_tables(db);
+  REQUIRE(!unlink(left) && !unlink(right));
+  check_budgets(file);
+  ++graphs;
+}
+
+static void compare_tables(sqlite3 *db) {
   const char *tables[] = {"name", "def", "member", "law", "link", "dep", "state", "obligation"};
   for (size_t i = 0; i < sizeof tables / sizeof *tables; ++i) {
     sqlite3_stmt *st = NULL;
@@ -453,9 +468,6 @@ static void check_graph(const char *file) {
     REQUIRE(sqlite3_finalize(st) == SQLITE_OK);
   }
   REQUIRE(sqlite3_close(db) == SQLITE_OK);
-  REQUIRE(!unlink(left) && !unlink(right));
-  check_budgets(file);
-  ++graphs;
 }
 
 static void observations(void) {
@@ -593,7 +605,63 @@ static void workflows(void) {
   REQUIRE(!unlink(image));
 }
 
-int main(void) {
+static void port(const char *file, unsigned parsed, unsigned typed, unsigned laws, unsigned entries) {
+  subject = file;
+  RUN(0, CLI, "fmt", "--check", (char *)file);
+  REQUIRE(!result[0] && !fault[0]);
+  RUN(0, CLI, "check", (char *)file);
+  REQUIRE(!strcmp(result, "ok\n") && !fault[0]);
+  accepted(file, parsed, typed, laws, entries);
+  check_graph(file);
+}
+
+static void rejected_port(char *file, const char *code, char *name, unsigned line,
+                          unsigned parsed, unsigned typed, unsigned laws) {
+  char db[128], before[128];
+  path(db, "ports.db");
+  path(before, "snapshot.db");
+  subject = file;
+  RUN(0, CLI, "fmt", "--check", file);
+  REQUIRE(!result[0] && !fault[0]);
+  refused_file(file, 1, code, name, line, 1, parsed, typed, laws);
+  RUN(1, CLI, "build", file, "--entry", name, "-o", image);
+  REQUIRE(!result[0] && strstr(fault, code));
+  REQUIRE(access(image, F_OK) == -1 && errno == ENOENT);
+
+  /* Try a whole batch against an existing program, then compare every
+     table to a verified snapshot. No prefix of the batch may survive. */
+  RUN(0, CLI, "--db", db, "add", "test/s10/compare.lang");
+  RUN(0, CLI, "--db", db, "export", before);
+  RUN(1, CLI, "--db", db, "add", file);
+  REQUIRE(!result[0] && strstr(fault, code));
+  compare_tables(open_pair(db, before));
+  REQUIRE(!unlink(before) && !unlink(db));
+}
+
+static void ports(void) {
+  char *sections = "examples/ports/sections.lang";
+  port("examples/ports/audit.lang", 86, 80, 6, 1);
+  port(sections, 79, 77, 6, 1);
+  port("examples/ports/panel.lang", 58, 55, 6, 1);
+  port("examples/ports/context.lang", 85, 77, 7, 1);
+  port("examples/ports/controls.lang", 51, 50, 6, 4);
+  port("test/s10/compare.lang", 12, 12, 3, 4);
+  rejected_port("test/s10/dynamic.lang", "WASM_RESERVE", "ordered", 3, 2, 2, 0);
+  rejected_port("test/s10/open-codec.lang", "REFUSE_RESIDUAL", "openCodec", 4, 3, 2, 0);
+
+  read_file(sections, saved, sizeof saved);
+  size_t len = strlen(saved);
+  unsigned line = 2;
+  for (size_t i = 0; i < len; ++i) line += saved[i] == '\n';
+  read_file("test/s10/unsplit.part", saved + len, sizeof saved - len);
+  write_file(saved, strlen(saved));
+  rejected_port(src, "TASK_BOUND", "allSections", line, 80, 78, 6);
+}
+
+int main(int argc, char **argv) {
+  int s10 = argc == 2 && !strcmp(argv[1], "ports");
+  if (!s10 && argc != 1) return 2;
+  if (s10) suite = "S10";
   REQUIRE(mkdtemp(dir) != NULL);
   path(out, "stdout");
   path(err, "stderr");
@@ -601,18 +669,26 @@ int main(void) {
   path(image, "before.mjs");
   path(other, "after.mjs");
   REQUIRE(sqlite3_open(":memory:", &json) == SQLITE_OK);
-  progress();
-  outputs();
-  skill();
-  diagnostics();
-  corpus();
-  spelling();
-  usage();
-  observations();
-  workflows();
+  if (s10) ports();
+  else {
+    progress();
+    outputs();
+    skill();
+    diagnostics();
+    corpus();
+    spelling();
+    usage();
+    observations();
+    workflows();
+  }
   subject = "cleanup";
   REQUIRE(sqlite3_close(json) == SQLITE_OK);
   REQUIRE(!unlink(src) && !unlink(out) && !unlink(err) && !rmdir(dir));
+  if (s10) {
+    printf("S10 CLI: %u commands, %u JSON refusals with rollback, %u graph pairs, "
+           "%u bounds, %u assertions, zero live prompts\n", calls, refused, graphs, budgets, assertions);
+    return 0;
+  }
   printf("S9 CLI: %u commands, %u JSON refusals, %u graph pairs, %u bounds, %u image pairs, "
          "%u runs per engine, %u assertions, zero live prompts\n",
          calls, refused, graphs, budgets, images, worlds, assertions);

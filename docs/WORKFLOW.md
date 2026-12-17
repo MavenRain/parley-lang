@@ -122,6 +122,14 @@ provable. An unresolved tie is refused. A discarded field that reduces
 away before lowering introduces no runtime demand. The scalar verifier
 and its proof and demand checks remain separate.
 
+Byte comparison visits at most the shorter UTF-8 length. The compiler
+first verifies the usual full byte limit to keep existing images
+identical. If verification fails, it can lower the loop limit for a
+known Text operand to its byte length and run the full verifier again.
+For an empty literal the loop limit is one and the preceding guard
+skips the loop. Two open operands keep the full limit. The visit ceiling
+and byte reader are unchanged. See the [port cases](PORTS.md).
+
 The target can fold a completed list of replies or summaries. It
 bounds the number of links by the charged constructor sites and uses
 counted loops with private scratch space for the right fold. A traversal

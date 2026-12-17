@@ -1,0 +1,5 @@
+turn 1 bot a 1
+at 1 1 chunkA
+at 1 2 chunkB
+at 1 3 denied
+at 1 4 okB
